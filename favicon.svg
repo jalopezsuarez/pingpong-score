@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Marcador de Ping Pong">
+  <defs>
+    <clipPath id="court-clip">
+      <rect x="4" y="4" width="56" height="56" rx="14" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#court-clip)">
+    <rect x="4" y="4" width="56" height="28" fill="#0f8a54" />
+    <rect x="4" y="32" width="56" height="28" fill="#c92a2a" />
+    <rect x="4" y="30.5" width="56" height="3" fill="#ffffff" />
+  </g>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.9" />
+  <circle cx="44" cy="20" r="6" fill="#ffffff" />
+</svg>

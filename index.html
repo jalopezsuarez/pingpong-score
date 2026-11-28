@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Marcador de Ping Pong — Verde vs Rojo</title>
+    <meta
+      name="description"
+      content="Marcador de Ping Pong en HTML, CSS y JavaScript puro sin dependencias. Pantalla dividida al 50% vertical (zona verde invertida y zona roja) con botón de reseteo y modo audio por voz."
+    />
+    <meta name="theme-color" content="#0f7a4b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="scoreboard" id="scoreboard">
+      <h1 class="sr-only">Marcador de Ping Pong</h1>
+
+      <!-- Zona Verde (50% superior, número grande invertido 180°) -->
+      <button
+        type="button"
+        class="score-zone score-zone--green"
+        id="zone-green"
+        aria-label="Zona verde: sumar un punto"
+      >
+        <span class="zone-badge zone-badge--green" aria-hidden="true">Verde</span>
+        <span class="score-orient score-orient--inverted">
+          <span class="score-value" id="score-green" aria-live="polite">0</span>
+        </span>
+      </button>
+
+      <!-- Línea central divisoria (Red de Ping Pong) -->
+      <div class="center-net" aria-hidden="true"></div>
+
+      <!-- Controles centrales: Resetear y Modo Audio -->
+      <div class="control-hub" id="control-hub">
+        <div
+          class="control-bar"
+          id="control-bar"
+          role="toolbar"
+          aria-label="Controles del marcador"
+        >
+          <button
+            type="button"
+            class="ctrl-btn ctrl-btn--reset"
+            id="btn-reset"
+            aria-label="Resetear marcador a cero"
+          >
+            <svg
+              class="ctrl-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            <span>Resetear</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctrl-btn ctrl-btn--audio"
+            id="btn-audio"
+            aria-pressed="false"
+            aria-label="Activar o desactivar modo audio por voz"
+          >
+            <svg
+              class="ctrl-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="2" width="6" height="11" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+            </svg>
+            <span id="audio-btn-text">Modo Audio</span>
+            <span class="mic-dot" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div
+          class="status-pill"
+          id="status-pill"
+          role="status"
+          aria-live="polite"
+        ></div>
+      </div>
+
+      <!-- Zona Roja (50% inferior, número grande XL) -->
+      <button
+        type="button"
+        class="score-zone score-zone--red"
+        id="zone-red"
+        aria-label="Zona roja: sumar un punto"
+      >
+        <span class="score-orient">
+          <span class="score-value" id="score-red" aria-live="polite">0</span>
+        </span>
+        <span class="zone-badge zone-badge--red" aria-hidden="true">Rojo</span>
+      </button>
+    </main>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

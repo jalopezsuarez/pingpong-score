@@ -1,0 +1,531 @@
+/* ==========================================================================
+   Marcador de Ping Pong — Pure Vanilla CSS Design System (Zero Dependencies)
+   ========================================================================== */
+
+:root {
+  /* Green Zone — Championship Table Emerald */
+  --green-surface: hsl(154, 78%, 27%);
+  --green-highlight: hsl(151, 72%, 35%);
+  --green-deep: hsl(157, 84%, 18%);
+  --green-flash: hsl(150, 78%, 42%);
+
+  /* Red Zone — Table Tennis Rubber Crimson */
+  --red-surface: hsl(356, 76%, 40%);
+  --red-highlight: hsl(358, 78%, 48%);
+  --red-deep: hsl(354, 82%, 27%);
+  --red-flash: hsl(358, 84%, 55%);
+
+  /* Court Markings & Net */
+  --court-line: hsla(0, 0%, 100%, 0.24);
+  --court-service-line: hsla(0, 0%, 100%, 0.14);
+  --net-white: hsl(0, 0%, 100%);
+  --net-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
+
+  /* Control Pod & UI Chrome */
+  --pod-bg: hsla(210, 25%, 9%, 0.9);
+  --pod-border: hsla(0, 0%, 100%, 0.22);
+  --pod-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --btn-bg: hsla(0, 0%, 100%, 0.1);
+  --btn-bg-hover: hsla(0, 0%, 100%, 0.18);
+  --btn-bg-active: hsla(0, 0%, 100%, 0.25);
+  --btn-text: hsl(0, 0%, 98%);
+  --btn-muted: hsla(0, 0%, 100%, 0.72);
+
+  /* Active Audio Mode — High-Contrast Broadcast Amber */
+  --audio-on-bg: hsl(43, 96%, 54%);
+  --audio-on-bg-hover: hsl(43, 98%, 60%);
+  --audio-on-text: hsl(215, 32%, 10%);
+  --audio-glow: 0 0 0 4px hsla(43, 96%, 54%, 0.28);
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --score-size: clamp(6rem, min(48vw, 30vh), 19rem);
+  --score-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.2);
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1.35, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --score-size: clamp(6rem, min(48vw, 30dvh), 19rem);
+  }
+}
+
+/* Reset & Base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: hsl(210, 25%, 8%);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Screen-reader only heading */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ==========================================================================
+   Scoreboard Layout — 50% Vertical Split (Top Green / Bottom Red)
+   ========================================================================== */
+
+.scoreboard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Subtle Ping-Pong Outer Court Boundary Frame */
+.scoreboard::after {
+  content: "";
+  position: absolute;
+  inset: clamp(8px, 1.8vmin, 16px);
+  border: 2px solid var(--court-line);
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Interactive Half-Court Zone */
+.score-zone {
+  position: relative;
+  flex: 1 1 50%;
+  height: 50%;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  color: var(--net-white);
+  transition: filter 140ms ease;
+}
+
+.score-zone:focus-visible {
+  outline: 4px solid var(--net-white);
+  outline-offset: -8px;
+  z-index: 6;
+}
+
+/* Subtle Center Service Line (faded behind numeral for crystal-clear contrast) */
+.score-zone::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to bottom,
+    var(--court-service-line) 0%,
+    transparent 28%,
+    transparent 72%,
+    var(--court-service-line) 100%
+  );
+  pointer-events: none;
+}
+
+/* Green Zone (Top 50%) */
+.score-zone--green {
+  background: radial-gradient(
+    120% 100% at 50% 42%,
+    var(--green-highlight) 0%,
+    var(--green-surface) 58%,
+    var(--green-deep) 100%
+  );
+}
+
+.score-zone--green:active,
+.score-zone--green.is-scoring {
+  background: radial-gradient(
+    120% 100% at 50% 42%,
+    var(--green-flash) 0%,
+    var(--green-highlight) 62%,
+    var(--green-surface) 100%
+  );
+}
+
+/* Red Zone (Bottom 50%) */
+.score-zone--red {
+  background: radial-gradient(
+    120% 100% at 50% 58%,
+    var(--red-highlight) 0%,
+    var(--red-surface) 58%,
+    var(--red-deep) 100%
+  );
+}
+
+.score-zone--red:active,
+.score-zone--red.is-scoring {
+  background: radial-gradient(
+    120% 100% at 50% 58%,
+    var(--red-flash) 0%,
+    var(--red-highlight) 62%,
+    var(--red-surface) 100%
+  );
+}
+
+/* ==========================================================================
+   XL Score Numerals & Orientation (Green Inverted 180deg, Red Normal)
+   ========================================================================== */
+
+.score-orient {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Green zone score is inverted 180° for the opposite-side player */
+.score-orient--inverted {
+  transform: rotate(180deg);
+}
+
+.score-value {
+  display: inline-block;
+  font-size: var(--score-size);
+  font-weight: 900;
+  line-height: 0.88;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  color: var(--net-white);
+  text-shadow: var(--score-shadow);
+  will-change: transform;
+}
+
+.score-value.is-three-digits {
+  font-size: calc(var(--score-size) * 0.74);
+}
+
+.score-value.is-popping {
+  animation: score-pop 280ms var(--ease-spring);
+}
+
+.score-value.is-resetting {
+  animation: score-reset 320ms var(--ease-out);
+}
+
+@keyframes score-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes score-reset {
+  0% {
+    transform: scale(1.08);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Baseline Zone Labels */
+.zone-badge {
+  position: absolute;
+  left: 50%;
+  font-size: clamp(0.72rem, 1.8vmin, 0.88rem);
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: hsla(0, 0%, 100%, 0.76);
+  pointer-events: none;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+/* Top baseline label inverted 180° to match Green score orientation */
+.zone-badge--green {
+  top: max(18px, calc(env(safe-area-inset-top, 0px) + 14px));
+  transform: translateX(-50%) rotate(180deg);
+}
+
+/* Bottom baseline label upright to match Red score orientation */
+.zone-badge--red {
+  bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 14px));
+  transform: translateX(-50%);
+}
+
+/* Touch / Voice Ripple Feedback */
+.tap-ripple {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    hsla(0, 0%, 100%, 0.48) 0%,
+    hsla(0, 0%, 100%, 0.16) 55%,
+    transparent 72%
+  );
+  pointer-events: none;
+  z-index: 1;
+  animation: ripple-expand 520ms var(--ease-out) forwards;
+}
+
+@keyframes ripple-expand {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(18);
+    opacity: 0;
+  }
+}
+
+/* ==========================================================================
+   Center Net Divider & Control Bar (Resetear + Modo Audio)
+   ========================================================================== */
+
+.center-net {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 4px;
+  transform: translateY(-50%);
+  background-color: var(--net-white);
+  box-shadow: var(--net-shadow);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.control-hub {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  max-width: calc(100vw - 24px);
+}
+
+.control-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 999px;
+  background-color: var(--pod-bg);
+  border: 1.5px solid var(--pod-border);
+  box-shadow: var(--pod-shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.ctrl-btn {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 10px 16px;
+  min-height: 42px;
+  border-radius: 999px;
+  background-color: var(--btn-bg);
+  color: var(--btn-text);
+  font-family: inherit;
+  font-size: clamp(0.8rem, 2.2vmin, 0.92rem);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 120ms ease,
+    box-shadow 180ms ease;
+}
+
+.ctrl-btn:hover {
+  background-color: var(--btn-bg-hover);
+}
+
+.ctrl-btn:active {
+  transform: scale(0.95);
+  background-color: var(--btn-bg-active);
+}
+
+.ctrl-btn:focus-visible {
+  outline: 2px solid var(--net-white);
+  outline-offset: 2px;
+}
+
+.ctrl-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* Audio Mode Active State */
+.ctrl-btn--audio[aria-pressed="true"] {
+  background-color: var(--audio-on-bg);
+  color: var(--audio-on-text);
+  box-shadow: var(--audio-glow);
+}
+
+.ctrl-btn--audio[aria-pressed="true"]:hover {
+  background-color: var(--audio-on-bg-hover);
+}
+
+.mic-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--btn-muted);
+  transition: background-color 150ms ease;
+  flex-shrink: 0;
+}
+
+.ctrl-btn--audio[aria-pressed="true"] .mic-dot {
+  background-color: hsl(0, 82%, 44%);
+  animation: mic-pulse 1.25s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.4);
+    opacity: 0.55;
+  }
+}
+
+/* Floating Non-Blocking Voice / Status Pill */
+.status-pill {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-4px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background-color: hsla(210, 25%, 9%, 0.86);
+  border: 1px solid hsla(0, 0%, 100%, 0.18);
+  color: hsla(0, 0%, 100%, 0.94);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: min(92vw, 360px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.status-pill.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.status-pill--green {
+  border-color: hsla(150, 78%, 55%, 0.65);
+}
+
+.status-pill--red {
+  border-color: hsla(358, 84%, 64%, 0.65);
+}
+
+.status-pill--error {
+  background-color: hsla(356, 72%, 24%, 0.94);
+  border-color: hsla(358, 84%, 68%, 0.65);
+}
+
+/* Compact screen adjustments */
+@media (max-width: 360px) {
+  .ctrl-btn {
+    padding: 9px 12px;
+    font-size: 0.78rem;
+    gap: 6px;
+  }
+
+  .ctrl-icon {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+@media (max-height: 430px) {
+  .zone-badge {
+    display: none;
+  }
+
+  .ctrl-btn {
+    min-height: 36px;
+    padding: 7px 13px;
+  }
+}
+
+/* Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .score-value.is-popping,
+  .score-value.is-resetting,
+  .tap-ripple,
+  .ctrl-btn--audio[aria-pressed="true"] .mic-dot {
+    animation: none;
+  }
+}
