@@ -161,6 +161,37 @@ body {
   pointer-events: none;
 }
 
+/* Voice-Scored High-Visibility Court Highlight Frame */
+.score-zone::after {
+  content: "";
+  position: absolute;
+  inset: clamp(8px, 1.8vmin, 16px);
+  border-radius: 10px;
+  border: 6px solid var(--net-white);
+  box-shadow:
+    inset 0 0 40px hsla(0, 0%, 100%, 0.45),
+    0 0 24px hsla(0, 0%, 100%, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+  transition: opacity 220ms ease;
+}
+
+.score-zone.is-voice-scored::after {
+  opacity: 1;
+  animation: voice-frame-pulse 750ms ease-in-out 2;
+}
+
+@keyframes voice-frame-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
 /* Green Zone (Top 50%) */
 .score-zone--green {
   background: radial-gradient(
@@ -172,7 +203,8 @@ body {
 }
 
 .score-zone--green:active,
-.score-zone--green.is-scoring {
+.score-zone--green.is-scoring,
+.score-zone--green.is-voice-scored {
   background: radial-gradient(
     120% 100% at 50% 42%,
     var(--green-flash) 0%,
@@ -192,7 +224,8 @@ body {
 }
 
 .score-zone--red:active,
-.score-zone--red.is-scoring {
+.score-zone--red.is-scoring,
+.score-zone--red.is-voice-scored {
   background: radial-gradient(
     120% 100% at 50% 58%,
     var(--red-flash) 0%,
@@ -295,6 +328,11 @@ body {
   pointer-events: none;
   z-index: 2;
   white-space: nowrap;
+  transition: opacity 160ms ease;
+}
+
+.score-zone.is-voice-scored .zone-badge {
+  opacity: 0;
 }
 
 /* Top baseline label inverted 180° to match Green score orientation */
@@ -307,6 +345,48 @@ body {
 .zone-badge--red {
   bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 14px));
   transform: translateX(-50%);
+}
+
+/* Large Unmistakable Voice Confirmation Pill inside Scored Zone */
+.voice-confirm {
+  position: absolute;
+  left: 50%;
+  padding: 8px 20px;
+  border-radius: 999px;
+  background-color: var(--net-white);
+  color: hsl(215, 32%, 10%);
+  font-size: clamp(0.95rem, 3.2vmin, 1.35rem);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 6;
+  transition:
+    opacity 160ms ease,
+    transform 220ms var(--ease-spring);
+}
+
+.voice-confirm--green {
+  top: max(16px, calc(env(safe-area-inset-top, 0px) + 12px));
+  transform: translateX(-50%) rotate(180deg) scale(0.78);
+}
+
+.voice-confirm--green.is-active {
+  opacity: 1;
+  transform: translateX(-50%) rotate(180deg) scale(1);
+}
+
+.voice-confirm--red {
+  bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  transform: translateX(-50%) scale(0.78);
+}
+
+.voice-confirm--red.is-active {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
 }
 
 /* Touch / Voice Ripple Feedback */
@@ -457,6 +537,16 @@ body {
   animation: mic-pulse 1.25s ease-in-out infinite;
 }
 
+.ctrl-btn--audio.is-hearing {
+  box-shadow: 0 0 0 6px hsla(43, 96%, 54%, 0.45);
+}
+
+.ctrl-btn--audio.is-hearing .mic-dot {
+  transform: scale(1.55);
+  background-color: hsl(142, 85%, 36%);
+  animation: none;
+}
+
 @keyframes mic-pulse {
   0%,
   100% {
@@ -475,24 +565,24 @@ body {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%) translateY(-4px);
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 999px;
-  background-color: hsla(210, 25%, 9%, 0.86);
-  border: 1px solid hsla(0, 0%, 100%, 0.18);
-  color: hsla(0, 0%, 100%, 0.94);
-  font-size: 0.76rem;
-  font-weight: 600;
+  background-color: hsla(210, 25%, 9%, 0.92);
+  border: 1.5px solid hsla(0, 0%, 100%, 0.24);
+  color: hsla(0, 0%, 100%, 0.96);
+  font-size: clamp(0.78rem, 2vmin, 0.88rem);
+  font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  max-width: min(92vw, 360px);
+  max-width: min(92vw, 380px);
   overflow: hidden;
   text-overflow: ellipsis;
   opacity: 0;
   pointer-events: none;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
   transition:
-    opacity 180ms ease,
-    transform 180ms ease;
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 
 .status-pill.is-visible {
@@ -501,11 +591,13 @@ body {
 }
 
 .status-pill--green {
-  border-color: hsla(150, 78%, 55%, 0.65);
+  background-color: hsla(154, 82%, 16%, 0.95);
+  border-color: hsla(150, 82%, 62%, 0.88);
 }
 
 .status-pill--red {
-  border-color: hsla(358, 84%, 64%, 0.65);
+  background-color: hsla(354, 82%, 20%, 0.95);
+  border-color: hsla(358, 88%, 68%, 0.88);
 }
 
 .status-pill--error {
@@ -532,6 +624,11 @@ body {
     display: none;
   }
 
+  .voice-confirm {
+    padding: 6px 14px;
+    font-size: 0.85rem;
+  }
+
   .ctrl-btn {
     min-height: 36px;
     padding: 7px 13px;
@@ -543,6 +640,7 @@ body {
   .score-value.is-popping,
   .score-value.is-decrementing,
   .score-value.is-resetting,
+  .score-zone.is-voice-scored::after,
   .tap-ripple,
   .ctrl-btn--audio[aria-pressed="true"] .mic-dot {
     animation: none;

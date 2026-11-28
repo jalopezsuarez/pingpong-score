@@ -1,20 +1,24 @@
 /**
  * Marcador de Ping Pong — Pure Vanilla JavaScript (Zero Dependencies)
  * - 50% Zona Verde (invertida 180°) + 50% Zona Roja (XL)
- * - Conteo por toque/clic, reseteo y Modo Audio continuo ("verde" / "rojo")
+ * - 1 clic = +1 punto hacia delante | Doble clic = -1 punto hacia atrás
+ * - Modo Audio ultrarrápido ("verde" / "rojo") con confirmación visual y sonora
  */
 (() => {
   "use strict";
 
   const STORAGE_KEY = "pingpong_score_v1";
-  const VOICE_DEBOUNCE_MS = 250;
   const DOUBLE_CLICK_MS = 280;
+  const VOICE_CONFIRM_MS = 2600;
+  const MAX_SESSION_AGE_MS = 28000;
 
   // DOM References
   const zoneGreen = document.getElementById("zone-green");
   const zoneRed = document.getElementById("zone-red");
   const scoreGreenEl = document.getElementById("score-green");
   const scoreRedEl = document.getElementById("score-red");
+  const voiceConfirmGreen = document.getElementById("voice-confirm-green");
+  const voiceConfirmRed = document.getElementById("voice-confirm-red");
   const btnReset = document.getElementById("btn-reset");
   const btnAudio = document.getElementById("btn-audio");
   const audioBtnText = document.getElementById("audio-btn-text");
@@ -25,6 +29,7 @@
     green: 0,
     red: 0,
     audioActive: false,
+    lastVoiceLabel: "",
   };
 
   // Single-click (+1) vs Double-click (-1) timers per zone
@@ -33,9 +38,18 @@
     red: null,
   };
 
-  // AudioContext for subtle zero-dependency acoustic feedback
+  // High-visibility voice confirmation timers per zone
+  const voiceHighlightTimers = {
+    green: null,
+    red: null,
+  };
+
+  // Web Audio API (loud, clear confirmation chimes without external audio files)
   let audioCtx = null;
-  // WakeLock sentinel so mobile screens stay on during a match
+  let audioBus = null;
+  let nextVoiceChimeTime = 0;
+
+  // Screen Wake Lock sentinel so mobile screens stay awake at the table
   let wakeLockSentinel = null;
 
   // Speech Recognition state
@@ -43,10 +57,12 @@
     window.SpeechRecognition || window.webkitSpeechRecognition || null;
   let recognition = null;
   let isRecognitionRunning = false;
+  let sessionStartedAt = 0;
   let restartTimer = null;
+  let hearingTimer = null;
   let statusResetTimer = null;
+  let statusLockedUntil = 0;
   const segmentCounts = new Map();
-  const lastVoiceIncrementAt = { green: 0, red: 0 };
 
   /* ========================================================================
      Persistence & Rendering
@@ -97,12 +113,11 @@
   }
 
   /* ========================================================================
-     Visual, Haptic & Synthesized Sound Feedback
+     Visual, Haptic & Loud Synthesized Sound Feedback
      ======================================================================== */
 
   function triggerPopAnimation(el, className) {
     el.classList.remove("is-popping", "is-decrementing", "is-resetting");
-    // Force reflow to restart CSS keyframe cleanly on rapid taps
     void el.offsetWidth;
     el.classList.add(className);
   }
@@ -132,70 +147,131 @@
     }, 650);
   }
 
-  function flashZone(zoneEl) {
-    zoneEl.classList.add("is-scoring");
-    setTimeout(() => zoneEl.classList.remove("is-scoring"), 220);
+  function showVoiceZoneConfirmation(zone) {
+    const isGreen = zone === "green";
+    const zoneEl = isGreen ? zoneGreen : zoneRed;
+    const badgeEl = isGreen ? voiceConfirmGreen : voiceConfirmRed;
+
+    clearTimeout(voiceHighlightTimers[zone]);
+
+    // Restart frame & badge pop cleanly even on consecutive voice points
+    zoneEl.classList.remove("is-voice-scored");
+    badgeEl.classList.remove("is-active");
+    void zoneEl.offsetWidth;
+
+    badgeEl.textContent = "✓ +1 AUDIO";
+    zoneEl.classList.add("is-voice-scored");
+    badgeEl.classList.add("is-active");
+
+    voiceHighlightTimers[zone] = setTimeout(() => {
+      zoneEl.classList.remove("is-voice-scored");
+      badgeEl.classList.remove("is-active");
+      voiceHighlightTimers[zone] = null;
+    }, VOICE_CONFIRM_MS);
   }
 
-  function ensureAudioContext() {
+  function clearAllVoiceConfirmations() {
+    clearTimeout(voiceHighlightTimers.green);
+    clearTimeout(voiceHighlightTimers.red);
+    voiceHighlightTimers.green = null;
+    voiceHighlightTimers.red = null;
+    zoneGreen.classList.remove("is-voice-scored");
+    zoneRed.classList.remove("is-voice-scored");
+    voiceConfirmGreen.classList.remove("is-active");
+    voiceConfirmRed.classList.remove("is-active");
+  }
+
+  function ensureAudioBus() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return null;
     if (!audioCtx) {
       audioCtx = new AudioContextClass();
+      const compressor = audioCtx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
+      compressor.knee.setValueAtTime(12, audioCtx.currentTime);
+      compressor.ratio.setValueAtTime(6, audioCtx.currentTime);
+      compressor.attack.setValueAtTime(0.002, audioCtx.currentTime);
+      compressor.release.setValueAtTime(0.15, audioCtx.currentTime);
+      compressor.connect(audioCtx.destination);
+      audioBus = compressor;
     }
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
-    return audioCtx;
+    return { ctx: audioCtx, out: audioBus || audioCtx.destination };
   }
 
-  function playTone(type) {
+  function scheduleDualNote(ctx, out, startAt, freq1, freq2, peakGain, totalDur) {
+    const split = totalDur * 0.36;
+
+    // Rich triangle body + bright sine harmonic so phone speakers project clearly
+    const oscMain = ctx.createOscillator();
+    const oscHarm = ctx.createOscillator();
+    const gainMain = ctx.createGain();
+    const gainHarm = ctx.createGain();
+
+    oscMain.type = "triangle";
+    oscHarm.type = "sine";
+
+    oscMain.frequency.setValueAtTime(freq1, startAt);
+    oscMain.frequency.setValueAtTime(freq2, startAt + split);
+
+    oscHarm.frequency.setValueAtTime(freq1 * 2, startAt);
+    oscHarm.frequency.setValueAtTime(freq2 * 2, startAt + split);
+
+    gainMain.gain.setValueAtTime(0.001, startAt);
+    gainMain.gain.linearRampToValueAtTime(peakGain, startAt + 0.012);
+    gainMain.gain.setValueAtTime(peakGain * 0.9, startAt + split);
+    gainMain.gain.exponentialRampToValueAtTime(0.001, startAt + totalDur);
+
+    gainHarm.gain.setValueAtTime(0.001, startAt);
+    gainHarm.gain.linearRampToValueAtTime(peakGain * 0.35, startAt + 0.012);
+    gainHarm.gain.exponentialRampToValueAtTime(0.001, startAt + totalDur);
+
+    oscMain.connect(gainMain);
+    oscHarm.connect(gainHarm);
+    gainMain.connect(out);
+    gainHarm.connect(out);
+
+    oscMain.start(startAt);
+    oscHarm.start(startAt);
+    oscMain.stop(startAt + totalDur + 0.01);
+    oscHarm.stop(startAt + totalDur + 0.01);
+  }
+
+  function playTone(type, fromVoice = false) {
     try {
-      const ctx = ensureAudioContext();
-      if (!ctx) return;
-
+      const audio = ensureAudioBus();
+      if (!audio) return;
+      const { ctx, out } = audio;
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+      if (fromVoice && (type === "green" || type === "red")) {
+        // Stagger chimes if "rojo verde" scores two points in the same utterance
+        const startAt = Math.max(now, nextVoiceChimeTime);
+        nextVoiceChimeTime = startAt + 0.24;
+
+        if (type === "green") {
+          scheduleDualNote(ctx, out, startAt, 784, 1174.66, 0.72, 0.28); // G5 -> D6
+        } else {
+          scheduleDualNote(ctx, out, startAt, 523.25, 784, 0.72, 0.28); // C5 -> G5
+        }
+        return;
+      }
 
       if (type === "green") {
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(784, now); // G5
-        osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.07); // C6
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-        osc.start(now);
-        osc.stop(now + 0.12);
+        scheduleDualNote(ctx, out, now, 784, 1046.5, 0.32, 0.14);
       } else if (type === "red") {
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(587.33, now); // D5
-        osc.frequency.exponentialRampToValueAtTime(784, now + 0.07); // G5
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-        osc.start(now);
-        osc.stop(now + 0.12);
+        scheduleDualNote(ctx, out, now, 587.33, 784, 0.32, 0.14);
       } else if (type === "decrement") {
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(659.25, now); // E5
-        osc.frequency.exponentialRampToValueAtTime(440, now + 0.09); // A4
-        gain.gain.setValueAtTime(0.11, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-        osc.start(now);
-        osc.stop(now + 0.13);
+        scheduleDualNote(ctx, out, now, 659.25, 440, 0.3, 0.15);
+      } else if (type === "audio-on") {
+        scheduleDualNote(ctx, out, now, 587.33, 880, 0.4, 0.18);
       } else if (type === "reset") {
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(523.25, now);
-        osc.frequency.exponentialRampToValueAtTime(329.63, now + 0.14);
-        gain.gain.setValueAtTime(0.11, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-        osc.start(now);
-        osc.stop(now + 0.17);
+        scheduleDualNote(ctx, out, now, 523.25, 329.63, 0.35, 0.2);
       }
     } catch (_) {
-      // Audio feedback is strictly progressive enhancement
+      // Progressive enhancement
     }
   }
 
@@ -207,12 +283,30 @@
     }
   }
 
+  function pulseMicHearing() {
+    btnAudio.classList.add("is-hearing");
+    clearTimeout(hearingTimer);
+    hearingTimer = setTimeout(() => {
+      btnAudio.classList.remove("is-hearing");
+    }, 450);
+  }
+
   /* ========================================================================
      Status Pill Notification
      ======================================================================== */
 
-  function showStatus(message, variant = "default", autoHideMs = 0) {
+  function getIdleAudioPrompt() {
+    return state.lastVoiceLabel
+      ? `Escuchando · Último: ${state.lastVoiceLabel}`
+      : 'Escuchando: di «verde» o «rojo»';
+  }
+
+  function showStatus(message, variant = "default", autoHideMs = 0, lockMs = 0) {
     clearTimeout(statusResetTimer);
+    if (lockMs > 0) {
+      statusLockedUntil = Date.now() + lockMs;
+    }
+
     statusPill.textContent = message;
     statusPill.className = "status-pill is-visible";
     if (variant === "green") statusPill.classList.add("status-pill--green");
@@ -222,7 +316,7 @@
     if (autoHideMs > 0) {
       statusResetTimer = setTimeout(() => {
         if (state.audioActive) {
-          showStatus('Escuchando: di «verde» o «rojo»');
+          showStatus(getIdleAudioPrompt());
         } else {
           hideStatus();
         }
@@ -232,6 +326,7 @@
 
   function hideStatus() {
     clearTimeout(statusResetTimer);
+    statusLockedUntil = 0;
     statusPill.classList.remove(
       "is-visible",
       "status-pill--green",
@@ -265,11 +360,19 @@
       triggerPopAnimation(scoreGreenEl, "is-popping");
       spawnRipple(zoneGreen, clientX, clientY);
       if (fromVoice) {
-        flashZone(zoneGreen);
-        showStatus(`Voz: +1 Verde (${state.green})`, "green", 1400);
+        state.lastVoiceLabel = `+1 VERDE (${state.green}-${state.red})`;
+        showVoiceZoneConfirmation("green");
+        showStatus(
+          `✓ AUDIO: +1 VERDE (${state.green} - ${state.red})`,
+          "green",
+          2600,
+          1800
+        );
+        vibrate([35, 40, 35]);
+      } else {
+        vibrate(18);
       }
-      playTone("green");
-      vibrate(18);
+      playTone("green", fromVoice);
     } else if (zone === "red") {
       state.red += 1;
       renderScores();
@@ -277,11 +380,19 @@
       triggerPopAnimation(scoreRedEl, "is-popping");
       spawnRipple(zoneRed, clientX, clientY);
       if (fromVoice) {
-        flashZone(zoneRed);
-        showStatus(`Voz: +1 Rojo (${state.red})`, "red", 1400);
+        state.lastVoiceLabel = `+1 ROJO (${state.green}-${state.red})`;
+        showVoiceZoneConfirmation("red");
+        showStatus(
+          `✓ AUDIO: +1 ROJO (${state.green} - ${state.red})`,
+          "red",
+          2600,
+          1800
+        );
+        vibrate([35, 40, 35]);
+      } else {
+        vibrate(18);
       }
-      playTone("red");
-      vibrate(18);
+      playTone("red", fromVoice);
     }
   }
 
@@ -294,7 +405,7 @@
       saveScore();
       triggerPopAnimation(scoreGreenEl, "is-decrementing");
       spawnRipple(zoneGreen, clientX, clientY);
-      playTone("decrement");
+      playTone("decrement", false);
       vibrate([12, 24, 12]);
     } else if (zone === "red") {
       state.red = Math.max(0, state.red - 1);
@@ -302,20 +413,22 @@
       saveScore();
       triggerPopAnimation(scoreRedEl, "is-decrementing");
       spawnRipple(zoneRed, clientX, clientY);
-      playTone("decrement");
+      playTone("decrement", false);
       vibrate([12, 24, 12]);
     }
   }
 
   function resetScores() {
     clearPendingClicks();
+    clearAllVoiceConfirmations();
     state.green = 0;
     state.red = 0;
+    state.lastVoiceLabel = "";
     renderScores();
     saveScore();
     triggerPopAnimation(scoreGreenEl, "is-resetting");
     triggerPopAnimation(scoreRedEl, "is-resetting");
-    playTone("reset");
+    playTone("reset", false);
     vibrate([20, 30, 20]);
     showStatus("Marcador en 0 - 0", "default", 1400);
   }
@@ -337,7 +450,7 @@
   }
 
   /* ========================================================================
-     Modo Audio — Continuous Voice Recognition ("verde" / "rojo")
+     Modo Audio — Ultra-Fast Continuous Voice Recognition ("verde" / "rojo")
      ======================================================================== */
 
   function normalizeSpeechText(text) {
@@ -347,15 +460,40 @@
       .replace(/[\u0300-\u036f]/g, "");
   }
 
+  /**
+   * Extracts ordered occurrences of "green" and "red" from Spanish ASR output,
+   * including common fast interim transcriptions like "ver de", "roj",
+   * plurals ("verdes", "rojos") and rapid compounds ("rojoverde").
+   */
   function countTargetWords(transcript) {
-    const clean = normalizeSpeechText(transcript);
-    const regex = /(?:^|[^a-z0-9])(verde|rojo|roja)(?=$|[^a-z0-9])/g;
+    const clean = normalizeSpeechText(transcript)
+      .replace(/(rojos?|rojas?)(verdes?|berdes?)/g, "$1 $2")
+      .replace(/(verdes?|berdes?)(rojos?|rojas?)/g, "$1 $2");
+
+    const regex =
+      /(?:^|[^a-z0-9])(verdes?|ver\s+de|berdes?|rojos?|rojas?|roj)(?=$|[^a-z0-9])/g;
     const sequence = [];
     let match;
     while ((match = regex.exec(clean)) !== null) {
-      sequence.push(match[1] === "verde" ? "green" : "red");
+      sequence.push(match[1].startsWith("r") ? "red" : "green");
     }
     return sequence;
+  }
+
+  function processWordSequence(words, prev) {
+    const seen = { green: 0, red: 0 };
+    let scoredAny = false;
+
+    for (const zone of words) {
+      seen[zone] += 1;
+      if (seen[zone] > prev[zone]) {
+        prev[zone] = seen[zone];
+        incrementZone(zone, { fromVoice: true });
+        scoredAny = true;
+      }
+    }
+
+    return scoredAny;
   }
 
   function initSpeechRecognition() {
@@ -369,63 +507,96 @@
       : "es-ES";
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 3;
 
     rec.onstart = () => {
       isRecognitionRunning = true;
+      sessionStartedAt = Date.now();
       segmentCounts.clear();
-      if (state.audioActive) {
-        showStatus('Escuchando: di «verde» o «rojo»');
+      if (state.audioActive && Date.now() >= statusLockedUntil) {
+        showStatus(getIdleAudioPrompt());
       }
+    };
+
+    rec.onsoundstart = () => {
+      if (state.audioActive) pulseMicHearing();
+    };
+
+    rec.onspeechstart = () => {
+      if (state.audioActive) pulseMicHearing();
     };
 
     rec.onresult = (event) => {
       if (!state.audioActive) return;
-      const now = Date.now();
+      pulseMicHearing();
+
+      let latestInterimSnippet = "";
+      let scoredInEvent = false;
 
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
         if (!result || !result[0]) continue;
 
-        const words = countTargetWords(result[0].transcript);
-        let greenCount = 0;
-        let redCount = 0;
-        for (const w of words) {
-          if (w === "green") greenCount += 1;
-          else redCount += 1;
-        }
-
         const prev = segmentCounts.get(i) || { green: 0, red: 0 };
+        const primaryTranscript = result[0].transcript || "";
+        const primaryWords = countTargetWords(primaryTranscript);
 
-        if (greenCount > prev.green) {
-          const added = greenCount - prev.green;
-          prev.green = greenCount;
-          if (now - lastVoiceIncrementAt.green >= VOICE_DEBOUNCE_MS) {
-            lastVoiceIncrementAt.green = now;
-            for (let k = 0; k < added; k += 1) {
-              incrementZone("green", { fromVoice: true });
-            }
-          }
-        }
-
-        if (redCount > prev.red) {
-          const added = redCount - prev.red;
-          prev.red = redCount;
-          if (now - lastVoiceIncrementAt.red >= VOICE_DEBOUNCE_MS) {
-            lastVoiceIncrementAt.red = now;
-            for (let k = 0; k < added; k += 1) {
-              incrementZone("red", { fromVoice: true });
+        if (processWordSequence(primaryWords, prev)) {
+          scoredInEvent = true;
+        } else if (
+          result.isFinal &&
+          prev.green === 0 &&
+          prev.red === 0 &&
+          result.length > 1
+        ) {
+          // Check alternative hypotheses if noisy room obscured top transcript
+          for (let altIdx = 1; altIdx < result.length; altIdx += 1) {
+            const altWords = countTargetWords(result[altIdx].transcript || "");
+            if (altWords.length > 0) {
+              if (processWordSequence(altWords, prev)) {
+                scoredInEvent = true;
+              }
+              break;
             }
           }
         }
 
         segmentCounts.set(i, prev);
+
+        if (!result.isFinal && primaryTranscript.trim()) {
+          latestInterimSnippet = primaryTranscript.trim();
+        }
+      }
+
+      // Live feedback when hearing speech that hasn't matched yet
+      if (
+        !scoredInEvent &&
+        latestInterimSnippet &&
+        Date.now() >= statusLockedUntil
+      ) {
+        const clipped =
+          latestInterimSnippet.length > 26
+            ? `…${latestInterimSnippet.slice(-26)}`
+            : latestInterimSnippet;
+        showStatus(`Oyendo: «${clipped}»`, "default", 1200);
+      }
+
+      // Roll over long-lived continuous streams right after a finalized phrase
+      // so recognition stays low-latency throughout the entire match
+      const lastResult = event.results[event.results.length - 1];
+      if (
+        lastResult &&
+        lastResult.isFinal &&
+        Date.now() - sessionStartedAt > MAX_SESSION_AGE_MS
+      ) {
+        try {
+          rec.stop();
+        } catch (_) {}
       }
     };
 
     rec.onerror = (event) => {
       const err = event.error;
-      // Ignore benign idle/restart events during quiet rallies
       if (err === "no-speech" || err === "aborted") {
         return;
       }
@@ -446,17 +617,20 @@
 
     rec.onend = () => {
       isRecognitionRunning = false;
+      btnAudio.classList.remove("is-hearing");
       clearTimeout(restartTimer);
 
-      // Keep listening continuously while Modo Audio remains active
       if (state.audioActive && document.visibilityState !== "hidden") {
+        const sessionDuration = Date.now() - sessionStartedAt;
+        const restartDelay = sessionDuration < 300 ? 260 : 15;
+
         restartTimer = setTimeout(() => {
           if (state.audioActive && !isRecognitionRunning) {
             try {
               rec.start();
             } catch (_) {}
           }
-        }, 160);
+        }, restartDelay);
       }
     };
 
@@ -466,9 +640,10 @@
 
   function updateAudioButtonUI() {
     btnAudio.setAttribute("aria-pressed", state.audioActive ? "true" : "false");
-    audioBtnText.textContent = state.audioActive
-      ? "Audio: ON"
-      : "Modo Audio";
+    if (!state.audioActive) {
+      btnAudio.classList.remove("is-hearing");
+    }
+    audioBtnText.textContent = state.audioActive ? "Audio: ON" : "Modo Audio";
   }
 
   function setAudioMode(enable, options = {}) {
@@ -486,7 +661,8 @@
         return;
       }
 
-      ensureAudioContext();
+      ensureAudioBus();
+      playTone("audio-on", false);
       requestWakeLock();
 
       const rec = initSpeechRecognition();
