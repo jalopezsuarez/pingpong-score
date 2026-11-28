@@ -5,8 +5,8 @@ Aplicación web **HTML + CSS + JavaScript pura sin dependencias**, diseñada par
 ## Características
 
 - **Pantalla dividida al 50% vertical**:
-  - **Zona Verde (50% superior)**: al pulsar suma `+1` punto y muestra el marcador en tamaño gigante **invertido (180°)** para que el jugador del lado opuesto lo lea al derecho.
-  - **Zona Roja (50% inferior)**: al pulsar suma `+1` punto y muestra el marcador **XL** al derecho para el jugador cercano.
+  - **Zona Verde (50% superior)**: **un clic** suma `+1` punto hacia delante, **doble clic** resta `-1` punto hacia atrás, y muestra el marcador en tamaño gigante **invertido (180°)** para que el jugador del lado opuesto lo lea al derecho.
+  - **Zona Roja (50% inferior)**: **un clic** suma `+1` punto hacia delante, **doble clic** resta `-1` punto hacia atrás, y muestra el marcador **XL** al derecho para el jugador cercano.
 - **Botón Resetear**: devuelve ambos marcadores a `0 - 0` al instante.
 - **Botón Modo Audio (activar / desactivar)**:
   - Utiliza reconocimiento de voz continuo del navegador (`Web Speech API` en español).

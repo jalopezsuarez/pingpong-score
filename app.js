@@ -8,6 +8,7 @@
 
   const STORAGE_KEY = "pingpong_score_v1";
   const VOICE_DEBOUNCE_MS = 250;
+  const DOUBLE_CLICK_MS = 280;
 
   // DOM References
   const zoneGreen = document.getElementById("zone-green");
@@ -24,6 +25,12 @@
     green: 0,
     red: 0,
     audioActive: false,
+  };
+
+  // Single-click (+1) vs Double-click (-1) timers per zone
+  const pendingClickTimers = {
+    green: null,
+    red: null,
   };
 
   // AudioContext for subtle zero-dependency acoustic feedback
@@ -81,11 +88,11 @@
 
     zoneGreen.setAttribute(
       "aria-label",
-      `Zona verde: ${state.green} ${state.green === 1 ? "punto" : "puntos"}. Toca para sumar un punto`
+      `Zona verde: ${state.green} ${state.green === 1 ? "punto" : "puntos"}. Un clic suma, doble clic resta`
     );
     zoneRed.setAttribute(
       "aria-label",
-      `Zona roja: ${state.red} ${state.red === 1 ? "punto" : "puntos"}. Toca para sumar un punto`
+      `Zona roja: ${state.red} ${state.red === 1 ? "punto" : "puntos"}. Un clic suma, doble clic resta`
     );
   }
 
@@ -94,7 +101,7 @@
      ======================================================================== */
 
   function triggerPopAnimation(el, className) {
-    el.classList.remove("is-popping", "is-resetting");
+    el.classList.remove("is-popping", "is-decrementing", "is-resetting");
     // Force reflow to restart CSS keyframe cleanly on rapid taps
     void el.offsetWidth;
     el.classList.add(className);
@@ -170,6 +177,14 @@
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
         osc.start(now);
         osc.stop(now + 0.12);
+      } else if (type === "decrement") {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(659.25, now); // E5
+        osc.frequency.exponentialRampToValueAtTime(440, now + 0.09); // A4
+        gain.gain.setValueAtTime(0.11, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.13);
       } else if (type === "reset") {
         osc.type = "triangle";
         osc.frequency.setValueAtTime(523.25, now);
@@ -226,8 +241,19 @@
   }
 
   /* ========================================================================
-     Core Score Actions
+     Core Score Actions (+1 Single Click / Voice, -1 Double Click, Reset)
      ======================================================================== */
+
+  function clearPendingClicks() {
+    if (pendingClickTimers.green !== null) {
+      clearTimeout(pendingClickTimers.green);
+      pendingClickTimers.green = null;
+    }
+    if (pendingClickTimers.red !== null) {
+      clearTimeout(pendingClickTimers.red);
+      pendingClickTimers.red = null;
+    }
+  }
 
   function incrementZone(zone, options = {}) {
     const { clientX, clientY, fromVoice = false } = options;
@@ -259,7 +285,30 @@
     }
   }
 
+  function decrementZone(zone, options = {}) {
+    const { clientX, clientY } = options;
+
+    if (zone === "green") {
+      state.green = Math.max(0, state.green - 1);
+      renderScores();
+      saveScore();
+      triggerPopAnimation(scoreGreenEl, "is-decrementing");
+      spawnRipple(zoneGreen, clientX, clientY);
+      playTone("decrement");
+      vibrate([12, 24, 12]);
+    } else if (zone === "red") {
+      state.red = Math.max(0, state.red - 1);
+      renderScores();
+      saveScore();
+      triggerPopAnimation(scoreRedEl, "is-decrementing");
+      spawnRipple(zoneRed, clientX, clientY);
+      playTone("decrement");
+      vibrate([12, 24, 12]);
+    }
+  }
+
   function resetScores() {
+    clearPendingClicks();
     state.green = 0;
     state.red = 0;
     renderScores();
@@ -471,23 +520,32 @@
   }
 
   /* ========================================================================
-     Event Listeners
+     Event Listeners (1 clic = +1 hacia delante, doble clic = -1 hacia atrás)
      ======================================================================== */
 
-  zoneGreen.addEventListener("click", (event) => {
+  function handleZoneTap(zone, event) {
     requestWakeLock();
-    incrementZone("green", {
-      clientX: event.clientX,
-      clientY: event.clientY,
-    });
+    const { clientX, clientY } = event;
+
+    if (pendingClickTimers[zone] !== null) {
+      clearTimeout(pendingClickTimers[zone]);
+      pendingClickTimers[zone] = null;
+      decrementZone(zone, { clientX, clientY });
+      return;
+    }
+
+    pendingClickTimers[zone] = setTimeout(() => {
+      pendingClickTimers[zone] = null;
+      incrementZone(zone, { clientX, clientY });
+    }, DOUBLE_CLICK_MS);
+  }
+
+  zoneGreen.addEventListener("click", (event) => {
+    handleZoneTap("green", event);
   });
 
   zoneRed.addEventListener("click", (event) => {
-    requestWakeLock();
-    incrementZone("red", {
-      clientX: event.clientX,
-      clientY: event.clientY,
-    });
+    handleZoneTap("red", event);
   });
 
   btnReset.addEventListener("click", (event) => {
