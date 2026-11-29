@@ -1,169 +1,166 @@
 /**
- * Marcador de Ping Pong — Pure Vanilla JavaScript (Zero Dependencies)
- * - 50% Zona Verde (invertida 180°) + 50% Zona Roja (XL)
- * - 1 clic = +1 punto hacia delante | Doble clic = -1 punto hacia atrás
- * - Modo Audio ultrarrápido ("verde" / "rojo") con confirmación visual y sonora
+ * Marcador de Ping Pong — núcleo del marcador (JavaScript ES5, sin dependencias)
+ *
+ * - 50% zona verde (invertida 180°) + 50% zona roja (XL)
+ * - 1 clic = +1 punto | doble clic = -1 punto
+ * - Botón Resetear y botón Modo Audio
+ *
+ * COMPATIBILIDAD: este archivo está escrito a propósito en ES5 y solo usa APIs
+ * presentes en Safari de iOS 12 (nada de let/const, funciones flecha, plantillas
+ * de texto, optional chaining, etc.). Todo lo que necesita un navegador actual
+ * —el reconocimiento de voz— vive en voice.js, que solo se descarga cuando el
+ * navegador ofrece SpeechRecognition. En iOS 12 ese archivo ni se solicita.
  */
-(() => {
+(function (win, doc) {
   "use strict";
 
-  const STORAGE_KEY = "pingpong_score_v1";
-  const DOUBLE_CLICK_MS = 280;
-  const VOICE_CONFIRM_MS = 2600;
-  const MAX_SESSION_AGE_MS = 28000;
+  var STORAGE_KEY = "pingpong_score_v1";
+  var DOUBLE_CLICK_MS = 280;
+  var VOICE_CONFIRM_MS = 2600;
+  var ZONES = ["green", "red"];
 
-  // DOM References
-  const zoneGreen = document.getElementById("zone-green");
-  const zoneRed = document.getElementById("zone-red");
-  const scoreGreenEl = document.getElementById("score-green");
-  const scoreRedEl = document.getElementById("score-red");
-  const voiceConfirmGreen = document.getElementById("voice-confirm-green");
-  const voiceConfirmRed = document.getElementById("voice-confirm-red");
-  const btnReset = document.getElementById("btn-reset");
-  const btnAudio = document.getElementById("btn-audio");
-  const audioBtnText = document.getElementById("audio-btn-text");
-  const statusPill = document.getElementById("status-pill");
+  var nav = win.navigator;
 
-  // Application State
-  const state = {
+  function byId(id) {
+    return doc.getElementById(id);
+  }
+
+  var zoneEls = { green: byId("zone-green"), red: byId("zone-red") };
+  var scoreEls = { green: byId("score-green"), red: byId("score-red") };
+  var confirmEls = {
+    green: byId("voice-confirm-green"),
+    red: byId("voice-confirm-red")
+  };
+  var zoneNames = { green: "verde", red: "roja" };
+  var voiceNames = { green: "VERDE", red: "ROJO" };
+
+  var btnReset = byId("btn-reset");
+  var btnAudio = byId("btn-audio");
+  var audioBtnText = byId("audio-btn-text");
+  var statusPill = byId("status-pill");
+
+  var state = {
     green: 0,
     red: 0,
     audioActive: false,
-    lastVoiceLabel: "",
+    lastVoiceLabel: ""
   };
 
-  // Single-click (+1) vs Double-click (-1) timers per zone
-  const pendingClickTimers = {
-    green: null,
-    red: null,
-  };
+  // Temporizadores por zona: clic simple (+1) frente a doble clic (-1)
+  var pendingClickTimers = { green: null, red: null };
+  // Temporizadores del resaltado de punto por voz
+  var voiceHighlightTimers = { green: null, red: null };
 
-  // High-visibility voice confirmation timers per zone
-  const voiceHighlightTimers = {
-    green: null,
-    red: null,
-  };
+  var hearingTimer = null;
+  var statusResetTimer = null;
+  var statusLockedUntil = 0;
 
-  // Web Audio API (loud, clear confirmation chimes without external audio files)
-  let audioCtx = null;
-  let audioBus = null;
-  let nextVoiceChimeTime = 0;
-
-  // Screen Wake Lock sentinel so mobile screens stay awake at the table
-  let wakeLockSentinel = null;
-
-  // Speech Recognition state
-  const SpeechRecognitionAPI =
-    window.SpeechRecognition || window.webkitSpeechRecognition || null;
-  let recognition = null;
-  let isRecognitionRunning = false;
-  let sessionStartedAt = 0;
-  let restartTimer = null;
-  let hearingTimer = null;
-  let statusResetTimer = null;
-  let statusLockedUntil = 0;
-  const segmentCounts = new Map();
+  function setClass(el, name, on) {
+    if (on) {
+      el.classList.add(name);
+    } else {
+      el.classList.remove(name);
+    }
+  }
 
   /* ========================================================================
-     Persistence & Rendering
+     Persistencia y pintado
      ======================================================================== */
+
+  function isValidScore(value) {
+    return typeof value === "number" && isFinite(value) &&
+      Math.floor(value) === value && value >= 0;
+  }
 
   function loadScore() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      var raw = win.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (Number.isInteger(parsed.green) && parsed.green >= 0) {
-        state.green = parsed.green;
-      }
-      if (Number.isInteger(parsed.red) && parsed.red >= 0) {
-        state.red = parsed.red;
-      }
-    } catch (_) {
-      // Ignore storage access errors in private browsing
+      var parsed = JSON.parse(raw);
+      if (!parsed) return;
+      if (isValidScore(parsed.green)) state.green = parsed.green;
+      if (isValidScore(parsed.red)) state.red = parsed.red;
+    } catch (e) {
+      // Sin almacenamiento (navegación privada): se empieza en 0 - 0
     }
   }
 
   function saveScore() {
     try {
-      localStorage.setItem(
+      win.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ green: state.green, red: state.red })
       );
-    } catch (_) {
-      // Ignore storage errors
+    } catch (e) {
+      // Almacenamiento no disponible o lleno: el marcador sigue funcionando
     }
   }
 
   function renderScores() {
-    scoreGreenEl.textContent = String(state.green);
-    scoreRedEl.textContent = String(state.red);
-
-    scoreGreenEl.classList.toggle("is-three-digits", state.green >= 100);
-    scoreRedEl.classList.toggle("is-three-digits", state.red >= 100);
-
-    zoneGreen.setAttribute(
-      "aria-label",
-      `Zona verde: ${state.green} ${state.green === 1 ? "punto" : "puntos"}. Un clic suma, doble clic resta`
-    );
-    zoneRed.setAttribute(
-      "aria-label",
-      `Zona roja: ${state.red} ${state.red === 1 ? "punto" : "puntos"}. Un clic suma, doble clic resta`
-    );
+    var i, zone, value;
+    for (i = 0; i < ZONES.length; i += 1) {
+      zone = ZONES[i];
+      value = state[zone];
+      scoreEls[zone].textContent = String(value);
+      setClass(scoreEls[zone], "is-three-digits", value >= 100);
+      zoneEls[zone].setAttribute(
+        "aria-label",
+        "Zona " + zoneNames[zone] + ": " + value +
+          (value === 1 ? " punto" : " puntos") +
+          ". Un clic suma, doble clic resta"
+      );
+    }
   }
 
   /* ========================================================================
-     Visual, Haptic & Loud Synthesized Sound Feedback
+     Respuesta visual, háptica y sonora
      ======================================================================== */
 
   function triggerPopAnimation(el, className) {
-    el.classList.remove("is-popping", "is-decrementing", "is-resetting");
-    void el.offsetWidth;
+    el.classList.remove("is-popping");
+    el.classList.remove("is-decrementing");
+    el.classList.remove("is-resetting");
+    void el.offsetWidth; // reinicia la animación aunque sea la misma clase
     el.classList.add(className);
   }
 
   function spawnRipple(zoneEl, clientX, clientY) {
-    const rect = zoneEl.getBoundingClientRect();
-    const x =
-      typeof clientX === "number" && clientX > 0
-        ? clientX - rect.left
-        : rect.width / 2;
-    const y =
-      typeof clientY === "number" && clientY > 0
-        ? clientY - rect.top
-        : rect.height / 2;
+    var rect = zoneEl.getBoundingClientRect();
+    var hasPoint = typeof clientX === "number" && typeof clientY === "number" &&
+      (clientX > 0 || clientY > 0);
+    var ripple = doc.createElement("span");
+    var removed = false;
 
-    const ripple = document.createElement("span");
+    function removeRipple() {
+      if (removed) return;
+      removed = true;
+      if (ripple.parentNode) ripple.parentNode.removeChild(ripple);
+    }
+
     ripple.className = "tap-ripple";
-    ripple.style.left = `${x}px`;
-    ripple.style.top = `${y}px`;
+    ripple.style.left = (hasPoint ? clientX - rect.left : rect.width / 2) + "px";
+    ripple.style.top = (hasPoint ? clientY - rect.top : rect.height / 2) + "px";
     zoneEl.appendChild(ripple);
 
-    ripple.addEventListener("animationend", () => ripple.remove(), {
-      once: true,
-    });
-    setTimeout(() => {
-      if (ripple.parentNode) ripple.remove();
-    }, 650);
+    ripple.addEventListener("animationend", removeRipple, false);
+    win.setTimeout(removeRipple, 700);
   }
 
   function showVoiceZoneConfirmation(zone) {
-    const isGreen = zone === "green";
-    const zoneEl = isGreen ? zoneGreen : zoneRed;
-    const badgeEl = isGreen ? voiceConfirmGreen : voiceConfirmRed;
+    var zoneEl = zoneEls[zone];
+    var badgeEl = confirmEls[zone];
 
-    clearTimeout(voiceHighlightTimers[zone]);
+    win.clearTimeout(voiceHighlightTimers[zone]);
 
-    // Restart frame & badge pop cleanly even on consecutive voice points
+    // Reinicia marco y píldora aunque lleguen dos puntos seguidos por voz
     zoneEl.classList.remove("is-voice-scored");
     badgeEl.classList.remove("is-active");
     void zoneEl.offsetWidth;
 
-    badgeEl.textContent = "✓ +1 AUDIO";
     zoneEl.classList.add("is-voice-scored");
     badgeEl.classList.add("is-active");
 
-    voiceHighlightTimers[zone] = setTimeout(() => {
+    voiceHighlightTimers[zone] = win.setTimeout(function () {
       zoneEl.classList.remove("is-voice-scored");
       badgeEl.classList.remove("is-active");
       voiceHighlightTimers[zone] = null;
@@ -171,51 +168,104 @@
   }
 
   function clearAllVoiceConfirmations() {
-    clearTimeout(voiceHighlightTimers.green);
-    clearTimeout(voiceHighlightTimers.red);
-    voiceHighlightTimers.green = null;
-    voiceHighlightTimers.red = null;
-    zoneGreen.classList.remove("is-voice-scored");
-    zoneRed.classList.remove("is-voice-scored");
-    voiceConfirmGreen.classList.remove("is-active");
-    voiceConfirmRed.classList.remove("is-active");
+    var i, zone;
+    for (i = 0; i < ZONES.length; i += 1) {
+      zone = ZONES[i];
+      win.clearTimeout(voiceHighlightTimers[zone]);
+      voiceHighlightTimers[zone] = null;
+      zoneEls[zone].classList.remove("is-voice-scored");
+      confirmEls[zone].classList.remove("is-active");
+    }
   }
 
-  function ensureAudioBus() {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  /* ---- Sonido sintetizado (Web Audio; webkitAudioContext en iOS 12) ---- */
+
+  var AudioContextClass = win.AudioContext || win.webkitAudioContext || null;
+  var audioCtx = null;
+  var audioBus = null;
+  var nextVoiceChimeTime = 0;
+
+  function getAudio() {
+    var compressor;
     if (!AudioContextClass) return null;
     if (!audioCtx) {
-      audioCtx = new AudioContextClass();
-      const compressor = audioCtx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
-      compressor.knee.setValueAtTime(12, audioCtx.currentTime);
-      compressor.ratio.setValueAtTime(6, audioCtx.currentTime);
-      compressor.attack.setValueAtTime(0.002, audioCtx.currentTime);
-      compressor.release.setValueAtTime(0.15, audioCtx.currentTime);
-      compressor.connect(audioCtx.destination);
-      audioBus = compressor;
+      try {
+        audioCtx = new AudioContextClass({ latencyHint: "interactive" });
+      } catch (e) {
+        try {
+          audioCtx = new AudioContextClass();
+        } catch (e2) {
+          AudioContextClass = null;
+          return null;
+        }
+      }
+      try {
+        compressor = audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -14;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 6;
+        compressor.attack.value = 0.002;
+        compressor.release.value = 0.15;
+        compressor.connect(audioCtx.destination);
+        audioBus = compressor;
+      } catch (e3) {
+        audioBus = audioCtx.destination;
+      }
     }
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
-    }
-    return { ctx: audioCtx, out: audioBus || audioCtx.destination };
+    return audioCtx;
   }
 
-  function scheduleDualNote(ctx, out, startAt, freq1, freq2, peakGain, totalDur) {
-    const split = totalDur * 0.36;
+  function resumeAudio(ctx) {
+    var pending;
+    if (ctx.state === "running" || typeof ctx.resume !== "function") return;
+    try {
+      pending = ctx.resume();
+      if (pending && typeof pending.then === "function") {
+        pending.then(null, function () {});
+      }
+    } catch (e) {
+      // El contexto se reanudará en el siguiente gesto del usuario
+    }
+  }
 
-    // Rich triangle body + bright sine harmonic so phone speakers project clearly
-    const oscMain = ctx.createOscillator();
-    const oscHarm = ctx.createOscillator();
-    const gainMain = ctx.createGain();
-    const gainHarm = ctx.createGain();
+  /**
+   * iOS solo deja sonar el audio si el contexto se crea o reanuda dentro de un
+   * gesto del usuario, y en iOS 12 además hay que arrancar una fuente en ese
+   * mismo gesto. Se llama de forma síncrona desde cada toque.
+   */
+  function unlockAudio() {
+    var ctx = getAudio();
+    var source;
+    if (!ctx || ctx.state === "running") return;
+    resumeAudio(ctx);
+    try {
+      source = ctx.createBufferSource();
+      source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+      source.connect(ctx.destination);
+      if (typeof source.start === "function") {
+        source.start(0);
+      } else {
+        source.noteOn(0);
+      }
+    } catch (e) {
+      // Sin desbloqueo: el marcador funciona igualmente, solo que en silencio
+    }
+  }
+
+  function scheduleDualNote(ctx, startAt, freq1, freq2, peakGain, totalDur) {
+    var split = totalDur * 0.36;
+
+    // Cuerpo triangular + armónico senoidal para que suene claro en un móvil
+    var oscMain = ctx.createOscillator();
+    var oscHarm = ctx.createOscillator();
+    var gainMain = ctx.createGain();
+    var gainHarm = ctx.createGain();
 
     oscMain.type = "triangle";
     oscHarm.type = "sine";
 
     oscMain.frequency.setValueAtTime(freq1, startAt);
     oscMain.frequency.setValueAtTime(freq2, startAt + split);
-
     oscHarm.frequency.setValueAtTime(freq1 * 2, startAt);
     oscHarm.frequency.setValueAtTime(freq2 * 2, startAt + split);
 
@@ -230,8 +280,17 @@
 
     oscMain.connect(gainMain);
     oscHarm.connect(gainHarm);
-    gainMain.connect(out);
-    gainHarm.connect(out);
+    gainMain.connect(audioBus);
+    gainHarm.connect(audioBus);
+
+    oscMain.onended = function () {
+      try {
+        gainMain.disconnect();
+        gainHarm.disconnect();
+      } catch (e) {
+        // Ya desconectados
+      }
+    };
 
     oscMain.start(startAt);
     oscHarm.start(startAt);
@@ -239,82 +298,86 @@
     oscHarm.stop(startAt + totalDur + 0.01);
   }
 
-  function playTone(type, fromVoice = false) {
+  function playTone(type, fromVoice) {
+    var ctx, now, startAt;
     try {
-      const audio = ensureAudioBus();
-      if (!audio) return;
-      const { ctx, out } = audio;
-      const now = ctx.currentTime;
+      ctx = getAudio();
+      if (!ctx) return;
+      resumeAudio(ctx);
+      now = ctx.currentTime;
 
       if (fromVoice && (type === "green" || type === "red")) {
-        // Stagger chimes if "rojo verde" scores two points in the same utterance
-        const startAt = Math.max(now, nextVoiceChimeTime);
+        // Escalona los avisos si «rojo verde» puntúa dos veces seguidas
+        startAt = Math.max(now, nextVoiceChimeTime);
         nextVoiceChimeTime = startAt + 0.24;
-
         if (type === "green") {
-          scheduleDualNote(ctx, out, startAt, 784, 1174.66, 0.72, 0.28); // G5 -> D6
+          scheduleDualNote(ctx, startAt, 784, 1174.66, 0.72, 0.28); // Sol5 -> Re6
         } else {
-          scheduleDualNote(ctx, out, startAt, 523.25, 784, 0.72, 0.28); // C5 -> G5
+          scheduleDualNote(ctx, startAt, 523.25, 784, 0.72, 0.28); // Do5 -> Sol5
         }
         return;
       }
 
       if (type === "green") {
-        scheduleDualNote(ctx, out, now, 784, 1046.5, 0.32, 0.14);
+        scheduleDualNote(ctx, now, 784, 1046.5, 0.32, 0.14);
       } else if (type === "red") {
-        scheduleDualNote(ctx, out, now, 587.33, 784, 0.32, 0.14);
+        scheduleDualNote(ctx, now, 587.33, 784, 0.32, 0.14);
       } else if (type === "decrement") {
-        scheduleDualNote(ctx, out, now, 659.25, 440, 0.3, 0.15);
+        scheduleDualNote(ctx, now, 659.25, 440, 0.3, 0.15);
       } else if (type === "audio-on") {
-        scheduleDualNote(ctx, out, now, 587.33, 880, 0.4, 0.18);
+        scheduleDualNote(ctx, now, 587.33, 880, 0.4, 0.18);
       } else if (type === "reset") {
-        scheduleDualNote(ctx, out, now, 523.25, 329.63, 0.35, 0.2);
+        scheduleDualNote(ctx, now, 523.25, 329.63, 0.35, 0.2);
       }
-    } catch (_) {
-      // Progressive enhancement
+    } catch (e) {
+      // El sonido es una mejora: nunca debe romper el marcador
     }
   }
 
   function vibrate(pattern) {
-    if (typeof navigator.vibrate === "function") {
-      try {
-        navigator.vibrate(pattern);
-      } catch (_) {}
+    if (typeof nav.vibrate !== "function") return;
+    try {
+      nav.vibrate(pattern);
+    } catch (e) {
+      // Sin vibración
     }
   }
 
   function pulseMicHearing() {
     btnAudio.classList.add("is-hearing");
-    clearTimeout(hearingTimer);
-    hearingTimer = setTimeout(() => {
+    win.clearTimeout(hearingTimer);
+    hearingTimer = win.setTimeout(function () {
       btnAudio.classList.remove("is-hearing");
     }, 450);
   }
 
   /* ========================================================================
-     Status Pill Notification
+     Mensaje de estado
      ======================================================================== */
 
   function getIdleAudioPrompt() {
     return state.lastVoiceLabel
-      ? `Escuchando · Último: ${state.lastVoiceLabel}`
-      : 'Escuchando: di «verde» o «rojo»';
+      ? "Escuchando · Último: " + state.lastVoiceLabel
+      : "Escuchando: di «verde» o «rojo»";
   }
 
-  function showStatus(message, variant = "default", autoHideMs = 0, lockMs = 0) {
-    clearTimeout(statusResetTimer);
-    if (lockMs > 0) {
-      statusLockedUntil = Date.now() + lockMs;
-    }
+  function hideStatus() {
+    win.clearTimeout(statusResetTimer);
+    statusLockedUntil = 0;
+    statusPill.className = "status-pill";
+  }
+
+  function showStatus(message, variant, autoHideMs, lockMs) {
+    win.clearTimeout(statusResetTimer);
+    statusLockedUntil = lockMs > 0 ? Date.now() + lockMs : 0;
 
     statusPill.textContent = message;
-    statusPill.className = "status-pill is-visible";
-    if (variant === "green") statusPill.classList.add("status-pill--green");
-    if (variant === "red") statusPill.classList.add("status-pill--red");
-    if (variant === "error") statusPill.classList.add("status-pill--error");
+    statusPill.className =
+      "status-pill is-visible" +
+      (variant && variant !== "default" ? " status-pill--" + variant : "");
 
     if (autoHideMs > 0) {
-      statusResetTimer = setTimeout(() => {
+      statusResetTimer = win.setTimeout(function () {
         if (state.audioActive) {
           showStatus(getIdleAudioPrompt());
         } else {
@@ -324,98 +387,60 @@
     }
   }
 
-  function hideStatus() {
-    clearTimeout(statusResetTimer);
-    statusLockedUntil = 0;
-    statusPill.classList.remove(
-      "is-visible",
-      "status-pill--green",
-      "status-pill--red",
-      "status-pill--error"
-    );
+  function isStatusLocked() {
+    return Date.now() < statusLockedUntil;
   }
 
   /* ========================================================================
-     Core Score Actions (+1 Single Click / Voice, -1 Double Click, Reset)
+     Acciones del marcador (+1 clic o voz, -1 doble clic, reset)
      ======================================================================== */
 
   function clearPendingClicks() {
-    if (pendingClickTimers.green !== null) {
-      clearTimeout(pendingClickTimers.green);
-      pendingClickTimers.green = null;
-    }
-    if (pendingClickTimers.red !== null) {
-      clearTimeout(pendingClickTimers.red);
-      pendingClickTimers.red = null;
+    var i;
+    for (i = 0; i < ZONES.length; i += 1) {
+      win.clearTimeout(pendingClickTimers[ZONES[i]]);
+      pendingClickTimers[ZONES[i]] = null;
     }
   }
 
-  function incrementZone(zone, options = {}) {
-    const { clientX, clientY, fromVoice = false } = options;
+  function incrementZone(zone, options) {
+    var opts = options || {};
+    var fromVoice = opts.fromVoice === true;
+    var score;
 
-    if (zone === "green") {
-      state.green += 1;
-      renderScores();
-      saveScore();
-      triggerPopAnimation(scoreGreenEl, "is-popping");
-      spawnRipple(zoneGreen, clientX, clientY);
-      if (fromVoice) {
-        state.lastVoiceLabel = `+1 VERDE (${state.green}-${state.red})`;
-        showVoiceZoneConfirmation("green");
-        showStatus(
-          `✓ AUDIO: +1 VERDE (${state.green} - ${state.red})`,
-          "green",
-          2600,
-          1800
-        );
-        vibrate([35, 40, 35]);
-      } else {
-        vibrate(18);
-      }
-      playTone("green", fromVoice);
-    } else if (zone === "red") {
-      state.red += 1;
-      renderScores();
-      saveScore();
-      triggerPopAnimation(scoreRedEl, "is-popping");
-      spawnRipple(zoneRed, clientX, clientY);
-      if (fromVoice) {
-        state.lastVoiceLabel = `+1 ROJO (${state.green}-${state.red})`;
-        showVoiceZoneConfirmation("red");
-        showStatus(
-          `✓ AUDIO: +1 ROJO (${state.green} - ${state.red})`,
-          "red",
-          2600,
-          1800
-        );
-        vibrate([35, 40, 35]);
-      } else {
-        vibrate(18);
-      }
-      playTone("red", fromVoice);
+    state[zone] += 1;
+    renderScores();
+    saveScore();
+    triggerPopAnimation(scoreEls[zone], "is-popping");
+    spawnRipple(zoneEls[zone], opts.clientX, opts.clientY);
+
+    if (fromVoice) {
+      score = state.green + " - " + state.red;
+      state.lastVoiceLabel =
+        "+1 " + voiceNames[zone] + " (" + state.green + "-" + state.red + ")";
+      showVoiceZoneConfirmation(zone);
+      showStatus(
+        "✓ AUDIO: +1 " + voiceNames[zone] + " (" + score + ")",
+        zone,
+        2600,
+        1800
+      );
+      vibrate([35, 40, 35]);
+    } else {
+      vibrate(18);
     }
+    playTone(zone, fromVoice);
   }
 
-  function decrementZone(zone, options = {}) {
-    const { clientX, clientY } = options;
-
-    if (zone === "green") {
-      state.green = Math.max(0, state.green - 1);
-      renderScores();
-      saveScore();
-      triggerPopAnimation(scoreGreenEl, "is-decrementing");
-      spawnRipple(zoneGreen, clientX, clientY);
-      playTone("decrement", false);
-      vibrate([12, 24, 12]);
-    } else if (zone === "red") {
-      state.red = Math.max(0, state.red - 1);
-      renderScores();
-      saveScore();
-      triggerPopAnimation(scoreRedEl, "is-decrementing");
-      spawnRipple(zoneRed, clientX, clientY);
-      playTone("decrement", false);
-      vibrate([12, 24, 12]);
-    }
+  function decrementZone(zone, options) {
+    var opts = options || {};
+    state[zone] = Math.max(0, state[zone] - 1);
+    renderScores();
+    saveScore();
+    triggerPopAnimation(scoreEls[zone], "is-decrementing");
+    spawnRipple(zoneEls[zone], opts.clientX, opts.clientY);
+    playTone("decrement", false);
+    vibrate([12, 24, 12]);
   }
 
   function resetScores() {
@@ -426,339 +451,314 @@
     state.lastVoiceLabel = "";
     renderScores();
     saveScore();
-    triggerPopAnimation(scoreGreenEl, "is-resetting");
-    triggerPopAnimation(scoreRedEl, "is-resetting");
+    triggerPopAnimation(scoreEls.green, "is-resetting");
+    triggerPopAnimation(scoreEls.red, "is-resetting");
     playTone("reset", false);
     vibrate([20, 30, 20]);
     showStatus("Marcador en 0 - 0", "default", 1400);
   }
 
   /* ========================================================================
-     Screen Wake Lock (keeps screen awake at the ping-pong table)
+     Pantalla siempre encendida (Screen Wake Lock, solo navegadores actuales)
      ======================================================================== */
 
-  async function requestWakeLock() {
-    if (!("wakeLock" in navigator) || wakeLockSentinel) return;
+  var wakeLockSentinel = null;
+  var wakeLockPending = false;
+
+  function requestWakeLock() {
+    var request;
+    if (!nav.wakeLock || typeof nav.wakeLock.request !== "function") return;
+    if (wakeLockSentinel || wakeLockPending) return;
+    if (doc.visibilityState && doc.visibilityState !== "visible") return;
+
+    wakeLockPending = true;
     try {
-      wakeLockSentinel = await navigator.wakeLock.request("screen");
-      wakeLockSentinel.addEventListener("release", () => {
-        wakeLockSentinel = null;
-      });
-    } catch (_) {
-      wakeLockSentinel = null;
+      request = nav.wakeLock.request("screen");
+    } catch (e) {
+      wakeLockPending = false;
+      return;
     }
+    request.then(
+      function (sentinel) {
+        wakeLockPending = false;
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener("release", function () {
+          if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        });
+      },
+      function () {
+        wakeLockPending = false;
+      }
+    );
   }
 
   /* ========================================================================
-     Modo Audio — Ultra-Fast Continuous Voice Recognition ("verde" / "rojo")
+     Modo Audio — puente con voice.js (motor de voz moderno)
      ======================================================================== */
 
-  function normalizeSpeechText(text) {
-    return text
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
-  }
+  var VOICE_STOP_MESSAGES = {
+    "not-allowed": "Permiso de micrófono denegado",
+    "service-not-allowed":
+      "Voz no permitida: activa el Dictado o prueba con otro navegador",
+    "audio-capture": "No se detectó ningún micrófono",
+    "language-not-supported": "Reconocimiento en español no disponible",
+    "network": "Sin conexión con el servicio de voz",
+    "interrupted": "Micrófono en pausa · pulsa Modo Audio para reanudar",
+    "unavailable": "No se pudo iniciar el reconocimiento de voz"
+  };
 
-  /**
-   * Extracts ordered occurrences of "green" and "red" from Spanish ASR output,
-   * including common fast interim transcriptions like "ver de", "roj",
-   * plurals ("verdes", "rojos") and rapid compounds ("rojoverde").
-   */
-  function countTargetWords(transcript) {
-    const clean = normalizeSpeechText(transcript)
-      .replace(/(rojos?|rojas?)(verdes?|berdes?)/g, "$1 $2")
-      .replace(/(verdes?|berdes?)(rojos?|rojas?)/g, "$1 $2");
-
-    const regex =
-      /(?:^|[^a-z0-9])(verdes?|ver\s+de|berdes?|rojos?|rojas?|roj)(?=$|[^a-z0-9])/g;
-    const sequence = [];
-    let match;
-    while ((match = regex.exec(clean)) !== null) {
-      sequence.push(match[1].startsWith("r") ? "red" : "green");
-    }
-    return sequence;
-  }
-
-  function processWordSequence(words, prev) {
-    const seen = { green: 0, red: 0 };
-    let scoredAny = false;
-
-    for (const zone of words) {
-      seen[zone] += 1;
-      if (seen[zone] > prev[zone]) {
-        prev[zone] = seen[zone];
-        incrementZone(zone, { fromVoice: true });
-        scoredAny = true;
-      }
-    }
-
-    return scoredAny;
-  }
-
-  function initSpeechRecognition() {
-    if (!SpeechRecognitionAPI) return null;
-    if (recognition) return recognition;
-
-    const rec = new SpeechRecognitionAPI();
-    const browserLang = navigator.language || "";
-    rec.lang = browserLang.toLowerCase().startsWith("es")
-      ? browserLang
-      : "es-ES";
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 3;
-
-    rec.onstart = () => {
-      isRecognitionRunning = true;
-      sessionStartedAt = Date.now();
-      segmentCounts.clear();
-      if (state.audioActive && Date.now() >= statusLockedUntil) {
-        showStatus(getIdleAudioPrompt());
-      }
-    };
-
-    rec.onsoundstart = () => {
-      if (state.audioActive) pulseMicHearing();
-    };
-
-    rec.onspeechstart = () => {
-      if (state.audioActive) pulseMicHearing();
-    };
-
-    rec.onresult = (event) => {
-      if (!state.audioActive) return;
-      pulseMicHearing();
-
-      let latestInterimSnippet = "";
-      let scoredInEvent = false;
-
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        if (!result || !result[0]) continue;
-
-        const prev = segmentCounts.get(i) || { green: 0, red: 0 };
-        const primaryTranscript = result[0].transcript || "";
-        const primaryWords = countTargetWords(primaryTranscript);
-
-        if (processWordSequence(primaryWords, prev)) {
-          scoredInEvent = true;
-        } else if (
-          result.isFinal &&
-          prev.green === 0 &&
-          prev.red === 0 &&
-          result.length > 1
-        ) {
-          // Check alternative hypotheses if noisy room obscured top transcript
-          for (let altIdx = 1; altIdx < result.length; altIdx += 1) {
-            const altWords = countTargetWords(result[altIdx].transcript || "");
-            if (altWords.length > 0) {
-              if (processWordSequence(altWords, prev)) {
-                scoredInEvent = true;
-              }
-              break;
-            }
-          }
-        }
-
-        segmentCounts.set(i, prev);
-
-        if (!result.isFinal && primaryTranscript.trim()) {
-          latestInterimSnippet = primaryTranscript.trim();
-        }
-      }
-
-      // Live feedback when hearing speech that hasn't matched yet
-      if (
-        !scoredInEvent &&
-        latestInterimSnippet &&
-        Date.now() >= statusLockedUntil
-      ) {
-        const clipped =
-          latestInterimSnippet.length > 26
-            ? `…${latestInterimSnippet.slice(-26)}`
-            : latestInterimSnippet;
-        showStatus(`Oyendo: «${clipped}»`, "default", 1200);
-      }
-
-      // Roll over long-lived continuous streams right after a finalized phrase
-      // so recognition stays low-latency throughout the entire match
-      const lastResult = event.results[event.results.length - 1];
-      if (
-        lastResult &&
-        lastResult.isFinal &&
-        Date.now() - sessionStartedAt > MAX_SESSION_AGE_MS
-      ) {
-        try {
-          rec.stop();
-        } catch (_) {}
-      }
-    };
-
-    rec.onerror = (event) => {
-      const err = event.error;
-      if (err === "no-speech" || err === "aborted") {
-        return;
-      }
-
-      if (err === "not-allowed" || err === "service-not-allowed") {
-        setAudioMode(false, {
-          preserveError: "Permiso de micrófono denegado",
-        });
-        return;
-      }
-
-      if (err === "audio-capture") {
-        setAudioMode(false, {
-          preserveError: "No se detectó ningún micrófono",
-        });
-      }
-    };
-
-    rec.onend = () => {
-      isRecognitionRunning = false;
-      btnAudio.classList.remove("is-hearing");
-      clearTimeout(restartTimer);
-
-      if (state.audioActive && document.visibilityState !== "hidden") {
-        const sessionDuration = Date.now() - sessionStartedAt;
-        const restartDelay = sessionDuration < 300 ? 260 : 15;
-
-        restartTimer = setTimeout(() => {
-          if (state.audioActive && !isRecognitionRunning) {
-            try {
-              rec.start();
-            } catch (_) {}
-          }
-        }, restartDelay);
-      }
-    };
-
-    recognition = rec;
-    return recognition;
-  }
+  var voiceSupported = !!(win.SpeechRecognition || win.webkitSpeechRecognition);
+  var voiceEngine = null;
+  var voiceLoading = false;
 
   function updateAudioButtonUI() {
     btnAudio.setAttribute("aria-pressed", state.audioActive ? "true" : "false");
     if (!state.audioActive) {
+      win.clearTimeout(hearingTimer);
       btnAudio.classList.remove("is-hearing");
     }
     audioBtnText.textContent = state.audioActive ? "Audio: ON" : "Modo Audio";
   }
 
-  function setAudioMode(enable, options = {}) {
-    clearTimeout(restartTimer);
-
-    if (enable) {
-      if (!SpeechRecognitionAPI) {
-        state.audioActive = false;
-        updateAudioButtonUI();
-        showStatus(
-          "Modo audio no soportado en este navegador (usa Chrome o Safari)",
-          "error",
-          3600
-        );
-        return;
-      }
-
-      ensureAudioBus();
-      playTone("audio-on", false);
-      requestWakeLock();
-
-      const rec = initSpeechRecognition();
-      state.audioActive = true;
-      updateAudioButtonUI();
-      showStatus("Activando micrófono...");
-
-      if (!isRecognitionRunning) {
-        try {
-          rec.start();
-        } catch (_) {
-          // Already starting
-        }
-      }
-    } else {
-      state.audioActive = false;
-      updateAudioButtonUI();
-
-      if (recognition && isRecognitionRunning) {
-        try {
-          recognition.stop();
-        } catch (_) {}
-      }
-
-      if (options.preserveError) {
-        showStatus(options.preserveError, "error", 3600);
-      } else {
-        showStatus("Modo audio desactivado", "default", 1200);
-      }
-    }
+  function markVoiceUnavailable() {
+    voiceSupported = false;
+    voiceEngine = null;
+    btnAudio.classList.add("is-unavailable");
+    btnAudio.setAttribute(
+      "aria-label",
+      "Modo audio por voz no disponible en este navegador"
+    );
   }
 
-  /* ========================================================================
-     Event Listeners (1 clic = +1 hacia delante, doble clic = -1 hacia atrás)
-     ======================================================================== */
+  var voiceHandlers = {
+    onPoint: function (zone) {
+      if (state.audioActive && (zone === "green" || zone === "red")) {
+        incrementZone(zone, { fromVoice: true });
+      }
+    },
+    onActivity: function () {
+      if (state.audioActive) pulseMicHearing();
+    },
+    onHeard: function (text) {
+      var snippet = String(text || "");
+      if (!state.audioActive || !snippet || isStatusLocked()) return;
+      if (snippet.length > 26) {
+        snippet = "…" + snippet.slice(snippet.length - 26);
+      }
+      showStatus("Oyendo: «" + snippet + "»", "default", 1200);
+    },
+    onStatus: function (code) {
+      if (!state.audioActive || isStatusLocked()) return;
+      if (code === "starting") {
+        showStatus("Activando micrófono…");
+      } else if (code === "listening") {
+        showStatus(getIdleAudioPrompt());
+      } else if (code === "reconnecting") {
+        showStatus("Reconectando micrófono…");
+      } else if (code === "network") {
+        showStatus("Sin conexión con el servicio de voz · reintentando", "error");
+      } else if (code === "downloading") {
+        showStatus("Descargando reconocimiento de voz local…", "default", 3000);
+      } else if (code === "local") {
+        showStatus("Voz local activada: más rápida y sin red", "default", 2200);
+      }
+    },
+    onStop: function (code) {
+      state.audioActive = false;
+      updateAudioButtonUI();
+      showStatus(
+        VOICE_STOP_MESSAGES[code] || VOICE_STOP_MESSAGES.unavailable,
+        "error",
+        4600
+      );
+    }
+  };
 
-  function handleZoneTap(zone, event) {
-    requestWakeLock();
-    const { clientX, clientY } = event;
+  function loadVoiceEngine() {
+    var script;
+    if (!voiceSupported) {
+      markVoiceUnavailable();
+      return;
+    }
+    voiceLoading = true;
+    script = doc.createElement("script");
+    script.src = "./voice.js";
+    script.async = true;
+    script.onload = function () {
+      voiceLoading = false;
+      try {
+        if (win.PingPongVoice && typeof win.PingPongVoice.create === "function") {
+          voiceEngine = win.PingPongVoice.create(voiceHandlers);
+        }
+      } catch (e) {
+        voiceEngine = null;
+      }
+      // Si el navegador no entiende la sintaxis moderna de voice.js, el
+      // archivo no llega a registrarse y el modo audio queda deshabilitado.
+      if (!voiceEngine) markVoiceUnavailable();
+    };
+    script.onerror = function () {
+      voiceLoading = false;
+      markVoiceUnavailable();
+    };
+    (doc.head || doc.documentElement).appendChild(script);
+  }
 
-    if (pendingClickTimers[zone] !== null) {
-      clearTimeout(pendingClickTimers[zone]);
-      pendingClickTimers[zone] = null;
-      decrementZone(zone, { clientX, clientY });
+  function setAudioMode(enable) {
+    if (!enable) {
+      state.audioActive = false;
+      updateAudioButtonUI();
+      if (voiceEngine) voiceEngine.stop();
+      showStatus("Modo audio desactivado", "default", 1200);
       return;
     }
 
-    pendingClickTimers[zone] = setTimeout(() => {
+    if (voiceLoading) {
+      showStatus("Preparando el modo audio… vuelve a pulsar", "default", 2200);
+      return;
+    }
+    if (!voiceEngine) {
+      showStatus(
+        "Modo audio no disponible en este navegador. Usa Chrome, Edge o Safari actualizados",
+        "error",
+        4600
+      );
+      return;
+    }
+
+    state.audioActive = true;
+    updateAudioButtonUI();
+    showStatus("Activando micrófono…");
+    requestWakeLock();
+    // start() debe ejecutarse dentro del gesto del usuario (permiso de micro)
+    voiceEngine.start();
+    playTone("audio-on", false);
+  }
+
+  /* ========================================================================
+     Eventos (1 clic = +1, doble clic = -1)
+     ======================================================================== */
+
+  function handleZoneTap(zone, event) {
+    var point = { clientX: event.clientX, clientY: event.clientY };
+
+    unlockAudio();
+    requestWakeLock();
+
+    if (pendingClickTimers[zone] !== null) {
+      win.clearTimeout(pendingClickTimers[zone]);
       pendingClickTimers[zone] = null;
-      incrementZone(zone, { clientX, clientY });
+      decrementZone(zone, point);
+      return;
+    }
+
+    pendingClickTimers[zone] = win.setTimeout(function () {
+      pendingClickTimers[zone] = null;
+      incrementZone(zone, point);
     }, DOUBLE_CLICK_MS);
   }
 
-  zoneGreen.addEventListener("click", (event) => {
-    handleZoneTap("green", event);
-  });
+  function bindZone(zone) {
+    zoneEls[zone].addEventListener(
+      "click",
+      function (event) {
+        handleZoneTap(zone, event);
+      },
+      false
+    );
+  }
 
-  zoneRed.addEventListener("click", (event) => {
-    handleZoneTap("red", event);
-  });
+  bindZone("green");
+  bindZone("red");
 
-  btnReset.addEventListener("click", (event) => {
-    event.stopPropagation();
-    resetScores();
-  });
+  btnReset.addEventListener(
+    "click",
+    function (event) {
+      event.stopPropagation();
+      unlockAudio();
+      resetScores();
+    },
+    false
+  );
 
-  btnAudio.addEventListener("click", (event) => {
-    event.stopPropagation();
-    setAudioMode(!state.audioActive);
-  });
+  btnAudio.addEventListener(
+    "click",
+    function (event) {
+      event.stopPropagation();
+      unlockAudio();
+      setAudioMode(!state.audioActive);
+    },
+    false
+  );
 
-  // Keyboard accessibility shortcuts
-  document.addEventListener("keydown", (event) => {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      incrementZone("green");
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      incrementZone("red");
-    }
-  });
-
-  // Resume WakeLock & Audio Mode cleanly when returning to the tab
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      requestWakeLock();
-      if (state.audioActive && recognition && !isRecognitionRunning) {
-        try {
-          recognition.start();
-        } catch (_) {}
+  // Atajos de teclado: flecha arriba = verde, flecha abajo = rojo
+  doc.addEventListener(
+    "keydown",
+    function (event) {
+      var key = event.key;
+      var code = event.keyCode;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (key === "ArrowUp" || key === "Up" || code === 38) {
+        event.preventDefault();
+        incrementZone("green");
+      } else if (key === "ArrowDown" || key === "Down" || code === 40) {
+        event.preventDefault();
+        incrementZone("red");
       }
-    }
-  });
+    },
+    false
+  );
 
-  // Initialize
+  // Al volver a la pestaña se recupera el bloqueo de pantalla y el audio
+  doc.addEventListener(
+    "visibilitychange",
+    function () {
+      if (doc.visibilityState === "visible") requestWakeLock();
+    },
+    false
+  );
+
+  /* ---- Comportamiento táctil de «app» a pantalla completa ---- */
+
+  // ¿Admite el navegador el objeto de opciones en addEventListener?
+  var supportsListenerOptions = false;
+  try {
+    var probe = Object.defineProperty({}, "passive", {
+      get: function () {
+        supportsListenerOptions = true;
+        return false;
+      }
+    });
+    win.addEventListener("pingpong-probe", null, probe);
+    win.removeEventListener("pingpong-probe", null, probe);
+  } catch (e) {
+    supportsListenerOptions = false;
+  }
+
+  function preventDefault(event) {
+    if (event.cancelable !== false) event.preventDefault();
+  }
+
+  // Sin arrastre ni rebote de página, y sin zoom por pellizco (iOS ignora
+  // user-scalable=no desde iOS 10, así que se bloquea por eventos).
+  doc.addEventListener(
+    "touchmove",
+    preventDefault,
+    supportsListenerOptions ? { passive: false } : false
+  );
+  doc.addEventListener("gesturestart", preventDefault, false);
+  doc.addEventListener("gesturechange", preventDefault, false);
+
+  // Un listener de touchstart (aunque vacío) activa los estilos :active en
+  // Safari de iOS.
+  doc.addEventListener(
+    "touchstart",
+    function () {},
+    supportsListenerOptions ? { passive: true } : false
+  );
+
+  // Inicio
   loadScore();
   renderScores();
-})();
+  loadVoiceEngine();
+})(window, document);

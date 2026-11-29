@@ -1,60 +1,53 @@
 /* ==========================================================================
-   Marcador de Ping Pong — Pure Vanilla CSS Design System (Zero Dependencies)
+   Marcador de Ping Pong — CSS puro sin dependencias
+
+   Compatibilidad: todo el diseño funciona en Safari de iOS 12. Por eso NO se
+   usan aquí clamp(), min()/max(), inset, gap en flexbox, dvh ni aspect-ratio:
+   los tamaños fluidos se resuelven con unidades de viewport y media queries,
+   y los insets con top/right/bottom/left. Las pocas mejoras para navegadores
+   actuales van siempre detrás de una declaración de respaldo. En los
+   degradados se usa blanco con alfa 0 en vez de `transparent`, que los Safari
+   antiguos interpolan pasando por gris.
    ========================================================================== */
 
 :root {
-  /* Green Zone — Championship Table Emerald */
+  /* Zona verde — esmeralda de mesa de competición */
   --green-surface: hsl(154, 78%, 27%);
   --green-highlight: hsl(151, 72%, 35%);
   --green-deep: hsl(157, 84%, 18%);
   --green-flash: hsl(150, 78%, 42%);
 
-  /* Red Zone — Table Tennis Rubber Crimson */
+  /* Zona roja — goma de pala carmesí */
   --red-surface: hsl(356, 76%, 40%);
   --red-highlight: hsl(358, 78%, 48%);
   --red-deep: hsl(354, 82%, 27%);
   --red-flash: hsl(358, 84%, 55%);
 
-  /* Court Markings & Net */
+  /* Líneas de pista y red */
   --court-line: hsla(0, 0%, 100%, 0.24);
   --court-service-line: hsla(0, 0%, 100%, 0.14);
   --net-white: hsl(0, 0%, 100%);
-  --net-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
 
-  /* Control Pod & UI Chrome */
+  /* Controles */
   --pod-bg: hsla(210, 25%, 9%, 0.9);
   --pod-border: hsla(0, 0%, 100%, 0.22);
-  --pod-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
   --btn-bg: hsla(0, 0%, 100%, 0.1);
   --btn-bg-hover: hsla(0, 0%, 100%, 0.18);
   --btn-bg-active: hsla(0, 0%, 100%, 0.25);
   --btn-text: hsl(0, 0%, 98%);
   --btn-muted: hsla(0, 0%, 100%, 0.72);
 
-  /* Active Audio Mode — High-Contrast Broadcast Amber */
+  /* Modo audio activo — ámbar de alto contraste */
   --audio-on-bg: hsl(43, 96%, 54%);
   --audio-on-bg-hover: hsl(43, 98%, 60%);
   --audio-on-text: hsl(215, 32%, 10%);
-  --audio-glow: 0 0 0 4px hsla(43, 96%, 54%, 0.28);
 
-  /* Typography */
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --score-size: clamp(6rem, min(48vw, 30vh), 19rem);
-  --score-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.2);
-
-  /* Motion */
+  /* Movimiento */
   --ease-spring: cubic-bezier(0.22, 1.35, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@supports (height: 100dvh) {
-  :root {
-    --score-size: clamp(6rem, min(48vw, 30dvh), 19rem);
-  }
-}
-
-/* Reset & Base */
+/* Reset y base */
 *,
 *::before,
 *::after {
@@ -68,16 +61,32 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  overscroll-behavior: none;
   background-color: hsl(210, 25%, 8%);
-  font-family: var(--font-sans);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  user-select: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+  overscroll-behavior: none;
 }
 
-/* Screen-reader only heading */
+/* El body fijo ocupa exactamente el área visible (también con las barras de
+   Safari desplegadas) y evita el rebote de scroll en iOS antiguos. */
+body {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
+/* Título solo para lectores de pantalla */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -91,58 +100,64 @@ body {
 }
 
 /* ==========================================================================
-   Scoreboard Layout — 50% Vertical Split (Top Green / Bottom Red)
+   Pista — división vertical al 50% (verde arriba / rojo abajo)
    ========================================================================== */
 
 .scoreboard {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
 }
 
-/* Subtle Ping-Pong Outer Court Boundary Frame */
+/* Marco exterior de la pista */
 .scoreboard::after {
   content: "";
   position: absolute;
-  inset: clamp(8px, 1.8vmin, 16px);
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
   border: 2px solid var(--court-line);
   border-radius: 10px;
   pointer-events: none;
   z-index: 4;
 }
 
-/* Interactive Half-Court Zone */
+/* Media pista interactiva */
 .score-zone {
-  position: relative;
-  flex: 1 1 50%;
-  height: 50%;
-  min-height: 0;
+  position: absolute;
+  left: 0;
   width: 100%;
+  height: 50%;
   margin: 0;
   padding: 0;
   border: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  color: var(--net-white);
+  text-align: center;
   cursor: pointer;
   overflow: hidden;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  color: var(--net-white);
-  transition: filter 140ms ease;
 }
 
-.score-zone:focus-visible {
+.score-zone:focus {
   outline: 4px solid var(--net-white);
   outline-offset: -8px;
   z-index: 6;
 }
 
-/* Subtle Center Service Line (faded behind numeral for crystal-clear contrast) */
+.score-zone:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Línea central de saque (difuminada tras el número) */
 .score-zone::before {
   content: "";
   position: absolute;
@@ -150,22 +165,25 @@ body {
   bottom: 0;
   left: 50%;
   width: 2px;
-  transform: translateX(-50%);
+  margin-left: -1px;
   background: linear-gradient(
     to bottom,
     var(--court-service-line) 0%,
-    transparent 28%,
-    transparent 72%,
+    hsla(0, 0%, 100%, 0) 28%,
+    hsla(0, 0%, 100%, 0) 72%,
     var(--court-service-line) 100%
   );
   pointer-events: none;
 }
 
-/* Voice-Scored High-Visibility Court Highlight Frame */
+/* Marco de alta visibilidad al puntuar por voz */
 .score-zone::after {
   content: "";
   position: absolute;
-  inset: clamp(8px, 1.8vmin, 16px);
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
   border-radius: 10px;
   border: 6px solid var(--net-white);
   box-shadow:
@@ -192,9 +210,11 @@ body {
   }
 }
 
-/* Green Zone (Top 50%) */
+/* Zona verde (50% superior) */
 .score-zone--green {
-  background: radial-gradient(
+  top: 0;
+  background-color: var(--green-surface);
+  background-image: radial-gradient(
     120% 100% at 50% 42%,
     var(--green-highlight) 0%,
     var(--green-surface) 58%,
@@ -203,9 +223,8 @@ body {
 }
 
 .score-zone--green:active,
-.score-zone--green.is-scoring,
 .score-zone--green.is-voice-scored {
-  background: radial-gradient(
+  background-image: radial-gradient(
     120% 100% at 50% 42%,
     var(--green-flash) 0%,
     var(--green-highlight) 62%,
@@ -213,9 +232,11 @@ body {
   );
 }
 
-/* Red Zone (Bottom 50%) */
+/* Zona roja (50% inferior) */
 .score-zone--red {
-  background: radial-gradient(
+  bottom: 0;
+  background-color: var(--red-surface);
+  background-image: radial-gradient(
     120% 100% at 50% 58%,
     var(--red-highlight) 0%,
     var(--red-surface) 58%,
@@ -224,9 +245,8 @@ body {
 }
 
 .score-zone--red:active,
-.score-zone--red.is-scoring,
 .score-zone--red.is-voice-scored {
-  background: radial-gradient(
+  background-image: radial-gradient(
     120% 100% at 50% 58%,
     var(--red-flash) 0%,
     var(--red-highlight) 62%,
@@ -235,10 +255,17 @@ body {
 }
 
 /* ==========================================================================
-   XL Score Numerals & Orientation (Green Inverted 180deg, Red Normal)
+   Números XL y orientación (verde invertido 180°, rojo al derecho)
    ========================================================================== */
 
+/* Capa de centrado: el <button> no se usa como contenedor flex para no
+   depender de cómo lo trate cada versión de WebKit. */
 .score-orient {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -246,25 +273,39 @@ body {
   z-index: 2;
 }
 
-/* Green zone score is inverted 180° for the opposite-side player */
+/* El marcador verde se lee al derecho desde el otro lado de la mesa */
 .score-orient--inverted {
   transform: rotate(180deg);
 }
 
+/* Tamaño fluido sin clamp()/min(): manda el alto salvo en pantallas estrechas,
+   donde manda el ancho (equivale a min(48vw, 30vh)). */
 .score-value {
   display: inline-block;
-  font-size: var(--score-size);
+  font-size: 30vh;
   font-weight: 900;
   line-height: 0.88;
   letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
   color: var(--net-white);
-  text-shadow: var(--score-shadow);
+  text-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.2);
   will-change: transform;
 }
 
 .score-value.is-three-digits {
-  font-size: calc(var(--score-size) * 0.74);
+  font-size: 22vh;
+}
+
+@media (max-aspect-ratio: 5/8) {
+  .score-value {
+    font-size: 48vw;
+  }
+
+  .score-value.is-three-digits {
+    font-size: 35.5vw;
+  }
 }
 
 .score-value.is-popping {
@@ -316,14 +357,18 @@ body {
   }
 }
 
-/* Baseline Zone Labels */
+/* Etiquetas de fondo de pista */
 .zone-badge {
   position: absolute;
-  left: 50%;
-  font-size: clamp(0.72rem, 1.8vmin, 0.88rem);
+  left: 0;
+  right: 0;
+  font-size: 13px;
   font-weight: 800;
+  line-height: 1.2;
   letter-spacing: 0.24em;
+  text-indent: 0.24em;
   text-transform: uppercase;
+  text-align: center;
   color: hsla(0, 0%, 100%, 0.76);
   pointer-events: none;
   z-index: 2;
@@ -335,19 +380,19 @@ body {
   opacity: 0;
 }
 
-/* Top baseline label inverted 180° to match Green score orientation */
+/* Etiqueta superior invertida, igual que el número verde */
 .zone-badge--green {
-  top: max(18px, calc(env(safe-area-inset-top, 0px) + 14px));
-  transform: translateX(-50%) rotate(180deg);
+  top: 18px;
+  top: calc(18px + env(safe-area-inset-top, 0px));
+  transform: rotate(180deg);
 }
 
-/* Bottom baseline label upright to match Red score orientation */
 .zone-badge--red {
-  bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 14px));
-  transform: translateX(-50%);
+  bottom: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Large Unmistakable Voice Confirmation Pill inside Scored Zone */
+/* Confirmación grande de punto por voz dentro de la zona */
 .voice-confirm {
   position: absolute;
   left: 50%;
@@ -355,7 +400,7 @@ body {
   border-radius: 999px;
   background-color: var(--net-white);
   color: hsl(215, 32%, 10%);
-  font-size: clamp(0.95rem, 3.2vmin, 1.35rem);
+  font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.06em;
   line-height: 1;
@@ -370,7 +415,8 @@ body {
 }
 
 .voice-confirm--green {
-  top: max(16px, calc(env(safe-area-inset-top, 0px) + 12px));
+  top: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
   transform: translateX(-50%) rotate(180deg) scale(0.78);
 }
 
@@ -380,7 +426,8 @@ body {
 }
 
 .voice-confirm--red {
-  bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%) scale(0.78);
 }
 
@@ -389,7 +436,7 @@ body {
   transform: translateX(-50%) scale(1);
 }
 
-/* Touch / Voice Ripple Feedback */
+/* Onda al tocar / puntuar */
 .tap-ripple {
   position: absolute;
   width: 24px;
@@ -401,7 +448,7 @@ body {
     circle,
     hsla(0, 0%, 100%, 0.48) 0%,
     hsla(0, 0%, 100%, 0.16) 55%,
-    transparent 72%
+    hsla(0, 0%, 100%, 0) 72%
   );
   pointer-events: none;
   z-index: 1;
@@ -420,7 +467,7 @@ body {
 }
 
 /* ==========================================================================
-   Center Net Divider & Control Bar (Resetear + Modo Audio)
+   Red central y barra de controles (Resetear + Modo Audio)
    ========================================================================== */
 
 .center-net {
@@ -429,9 +476,9 @@ body {
   left: 0;
   right: 0;
   height: 4px;
-  transform: translateY(-50%);
+  margin-top: -2px;
   background-color: var(--net-white);
-  box-shadow: var(--net-shadow);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
   pointer-events: none;
   z-index: 10;
 }
@@ -442,45 +489,43 @@ body {
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   pointer-events: none;
-  max-width: calc(100vw - 24px);
+  white-space: nowrap;
 }
 
 .control-bar {
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  display: inline-block;
+  vertical-align: top;
   padding: 6px;
   border-radius: 999px;
   background-color: var(--pod-bg);
   border: 1.5px solid var(--pod-border);
-  box-shadow: var(--pod-shadow);
-  backdrop-filter: blur(12px);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.3);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font-size: 0; /* sin hueco de espacio en blanco entre botones */
 }
 
 .ctrl-btn {
+  -webkit-appearance: none;
   appearance: none;
+  display: inline-block;
+  vertical-align: middle;
   border: 0;
   margin: 0;
-  padding: 10px 16px;
-  min-height: 42px;
+  padding: 0 16px;
+  height: 44px;
   border-radius: 999px;
   background-color: var(--btn-bg);
   color: var(--btn-text);
   font-family: inherit;
-  font-size: clamp(0.8rem, 2.2vmin, 0.92rem);
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.01em;
   line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
@@ -492,6 +537,24 @@ body {
     box-shadow 180ms ease;
 }
 
+/* Separación entre botones sin depender de gap en flexbox */
+.ctrl-btn + .ctrl-btn {
+  margin-left: 8px;
+}
+
+/* El contenido se alinea en un <span>, no en el propio <button> */
+.ctrl-btn__inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ctrl-btn__inner > * + * {
+  margin-left: 8px;
+}
+
 .ctrl-btn:hover {
   background-color: var(--btn-bg-hover);
 }
@@ -501,34 +564,53 @@ body {
   background-color: var(--btn-bg-active);
 }
 
-.ctrl-btn:focus-visible {
+.ctrl-btn:focus {
   outline: 2px solid var(--net-white);
   outline-offset: 2px;
 }
 
+.ctrl-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .ctrl-icon {
+  display: block;
   width: 18px;
   height: 18px;
   flex-shrink: 0;
 }
 
-/* Audio Mode Active State */
+/* Modo audio activo */
 .ctrl-btn--audio[aria-pressed="true"] {
   background-color: var(--audio-on-bg);
   color: var(--audio-on-text);
-  box-shadow: var(--audio-glow);
+  box-shadow: 0 0 0 4px hsla(43, 96%, 54%, 0.28);
 }
 
 .ctrl-btn--audio[aria-pressed="true"]:hover {
   background-color: var(--audio-on-bg-hover);
 }
 
+/* Navegador sin reconocimiento de voz (p. ej. iOS 12) */
+.ctrl-btn--audio.is-unavailable {
+  color: var(--btn-muted);
+  background-color: hsla(0, 0%, 100%, 0.05);
+}
+
+.ctrl-btn--audio.is-unavailable .ctrl-icon,
+.ctrl-btn--audio.is-unavailable .mic-dot {
+  opacity: 0.45;
+}
+
 .mic-dot {
+  display: block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background-color: var(--btn-muted);
-  transition: background-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
   flex-shrink: 0;
 }
 
@@ -559,26 +641,35 @@ body {
   }
 }
 
-/* Floating Non-Blocking Voice / Status Pill */
-.status-pill {
+/* Mensaje de estado flotante bajo los controles. El ancla tiene ancho propio
+   para que el texto pueda ocupar dos líneas en móviles estrechos. */
+.status-anchor {
   position: absolute;
-  top: calc(100% + 8px);
+  top: 100%;
   left: 50%;
-  transform: translateX(-50%) translateY(-4px);
+  width: 92vw;
+  max-width: 400px;
+  margin-top: 8px;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: normal;
+  pointer-events: none;
+}
+
+.status-pill {
+  display: inline-block;
+  max-width: 100%;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 16px;
   background-color: hsla(210, 25%, 9%, 0.92);
   border: 1.5px solid hsla(0, 0%, 100%, 0.24);
   color: hsla(0, 0%, 100%, 0.96);
-  font-size: clamp(0.78rem, 2vmin, 0.88rem);
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1.3;
   letter-spacing: 0.02em;
-  white-space: nowrap;
-  max-width: min(92vw, 380px);
-  overflow: hidden;
-  text-overflow: ellipsis;
   opacity: 0;
-  pointer-events: none;
+  transform: translateY(-4px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
   transition:
     opacity 150ms ease,
@@ -587,7 +678,7 @@ body {
 
 .status-pill.is-visible {
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
 }
 
 .status-pill--green {
@@ -605,12 +696,63 @@ body {
   border-color: hsla(358, 84%, 68%, 0.65);
 }
 
-/* Compact screen adjustments */
+/* Registro de diagnóstico del modo voz (solo con ?debug en la URL) */
+.voice-debug {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  max-width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+  background-color: rgba(0, 0, 0, 0.72);
+  color: hsl(120, 100%, 80%);
+  font: 10px/1.35 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Ajustes por tamaño de pantalla
+   ========================================================================== */
+
+/* Tabletas y pantallas grandes: marcos y textos algo mayores */
+@media (min-width: 600px) and (min-height: 600px) {
+  .scoreboard::after,
+  .score-zone::after {
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+  }
+
+  .zone-badge {
+    font-size: 14px;
+  }
+
+  .voice-confirm {
+    font-size: 21px;
+  }
+
+  .ctrl-btn {
+    font-size: 15px;
+  }
+
+  .status-pill {
+    font-size: 14px;
+  }
+}
+
+/* Móviles muy estrechos */
 @media (max-width: 360px) {
   .ctrl-btn {
-    padding: 9px 12px;
-    font-size: 0.78rem;
-    gap: 6px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .ctrl-btn__inner > * + * {
+    margin-left: 6px;
   }
 
   .ctrl-icon {
@@ -619,6 +761,7 @@ body {
   }
 }
 
+/* Apaisado bajo (móvil tumbado) */
 @media (max-height: 430px) {
   .zone-badge {
     display: none;
@@ -626,16 +769,16 @@ body {
 
   .voice-confirm {
     padding: 6px 14px;
-    font-size: 0.85rem;
+    font-size: 14px;
   }
 
   .ctrl-btn {
-    min-height: 36px;
-    padding: 7px 13px;
+    height: 38px;
+    padding: 0 13px;
   }
 }
 
-/* Reduced Motion Accessibility */
+/* Accesibilidad: menos movimiento */
 @media (prefers-reduced-motion: reduce) {
   .score-value.is-popping,
   .score-value.is-decrementing,
