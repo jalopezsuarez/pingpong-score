@@ -392,6 +392,21 @@ body {
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
 }
 
+/* Versión publicada, discreta en una esquina */
+.build-tag {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 3;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: hsla(0, 0%, 100%, 0.4);
+  pointer-events: none;
+}
+
 /* Confirmación grande de punto por voz dentro de la zona */
 .voice-confirm {
   position: absolute;

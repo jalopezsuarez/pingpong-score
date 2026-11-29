@@ -5,23 +5,28 @@
  * así que aquí se usa sintaxis y APIs actuales con libertad (el núcleo del
  * marcador sigue en ES5 para Safari de iOS 12, que nunca llega a pedirlo).
  *
- * Qué hace para ser rápido y no quedarse «pillado»:
+ * Objetivo: escuchar «verde» / «rojo» durante toda una partida sin atascarse.
  *
  *  1. Puntúa con los resultados PROVISIONALES del reconocedor, sin esperar a
  *     que la frase se dé por terminada.
- *  2. Reconocimiento en el dispositivo cuando existe (processLocally +
- *     SpeechRecognition.available()/install()): sin viaje de ida y vuelta a la
- *     red, y con sesgo hacia «verde» / «rojo» (SpeechRecognitionPhrase).
- *  3. Cada sesión de reconocimiento usa una instancia nueva y está vigilada:
- *     si no arranca, deja de dar resultados o no termina, se desecha y se abre
- *     otra. Los reinicios fallidos se reintentan con espera creciente en lugar
- *     de perderse en silencio.
- *  4. Estrategia por plataforma. Safari (iOS/macOS) y Chrome en Android no
- *     aguantan bien una sesión continua (Safari deja de entregar resultados
- *     tras la primera frase sin avisar), así que ahí se trabaja frase a frase;
- *     Chromium de escritorio sí mantiene una única sesión continua.
- *  5. Audio Session API en Safari para que micrófono y avisos sonoros convivan
- *     sin reconfigurar el audio en cada reinicio.
+ *  2. Estrategia por plataforma. Los reconocedores de Safari (iOS/macOS) y de
+ *     Chrome en Android son de «una frase»: con una sesión continua dejan de
+ *     entregar resultados tras la primera frase. Ahí se abre una sesión por
+ *     frase. Chromium de escritorio sí mantiene una única sesión continua.
+ *  3. Ritmo de reinicio. Entre el cierre de una sesión y la siguiente se deja
+ *     un respiro para que el sistema suelte el micrófono (si no, Android
+ *     responde «ocupado» y Safari puede arrancar sordo). Ese respiro se
+ *     aprende solo: se alarga cuando el dispositivo demuestra necesitarlo.
+ *  4. Vigilante. Cada sesión usa una instancia nueva y está vigilada: si no
+ *     arranca, deja de dar resultados, no se cierra o lleva demasiado tiempo
+ *     muda, se desecha y se abre otra.
+ *  5. Nunca se rinde a mitad de partida. Una vez que el micrófono ha
+ *     funcionado, cualquier fallo (red, micrófono ocupado, interrupción) se
+ *     reintenta con espera creciente hasta que vuelve. Solo se apaga si falla
+ *     al encenderlo (permiso denegado, sin micrófono...).
+ *  6. Reconocimiento en el dispositivo cuando existe (processLocally +
+ *     SpeechRecognition.available()/install()), con sesgo hacia las dos
+ *     palabras (SpeechRecognitionPhrase), y Audio Session API en Safari.
  *
  * Añade ?debug a la URL para ver en pantalla el registro del motor.
  */
@@ -53,57 +58,90 @@
       name: "desktop",
       continuous: true,
       cumulative: false,
-      restartDelayMs: 0,
+      paceMs: 50, // respiro entre sesiones
       settleMs: 4000, // frase provisional que no avanza => sesión atascada
       settleAfterPointMs: 4000,
       afterFinalMs: Infinity, // en continuo la sesión sigue tras cada frase
-      maxAgeMs: 300_000,
-      endGraceMs: 500,
+      maxAgeMs: 300_000, // renovación preventiva (solo en silencio)
+      hardAgeMs: 600_000, // tope aunque no haya silencio
+      endGraceMs: 600, // espera a «end» tras abort()
       lateResultMs: 0,
+      learnsFromSilence: false,
     },
-    // Chrome en Android: frase a frase; el sistema repite el texto acumulado
-    // y puede entregar el último resultado después de «end»
+    // Chrome en Android: frase a frase. El sistema corta solo tras unos
+    // segundos de silencio, repite el texto acumulado y puede entregar el
+    // último resultado después de «end». Si se reabre demasiado pronto
+    // responde «not-allowed» (reconocedor ocupado).
     android: {
       name: "android",
       continuous: false,
       cumulative: true,
-      restartDelayMs: 120,
+      paceMs: 300,
       settleMs: 2500,
-      settleAfterPointMs: 1500,
-      afterFinalMs: 1200,
-      maxAgeMs: 60_000,
+      settleAfterPointMs: 2000,
+      afterFinalMs: 1500,
+      maxAgeMs: 20_000,
+      hardAgeMs: 45_000,
       endGraceMs: 1500,
       lateResultMs: 1500,
+      learnsFromSilence: false,
     },
-    // Safari: frase a frase y sesión nueva en cuanto se apunta un tanto, para
-    // que el siguiente punto empiece siempre con el reconocedor limpio
+    // Safari: frase a frase. No avisa cuando una sesión arranca sorda, así
+    // que el respiro también se alarga si la sesión abierta tras un punto no
+    // llega a oír nada.
     webkit: {
       name: "webkit",
       continuous: false,
       cumulative: true,
-      restartDelayMs: 60,
-      settleMs: 1500,
-      settleAfterPointMs: 700,
-      afterFinalMs: 400,
+      paceMs: 500,
+      settleMs: 2000,
+      settleAfterPointMs: 1600,
+      afterFinalMs: 800,
       maxAgeMs: 45_000,
-      endGraceMs: 1200,
+      hardAgeMs: 60_000,
+      endGraceMs: 1500,
       lateResultMs: 0,
+      learnsFromSilence: true,
     },
   };
 
   const profile =
     PROFILES[isWebKit ? "webkit" : isAndroid ? "android" : "desktop"];
 
+  const VERSION = "2.1";
   const TICK_MS = 200; // cadencia del vigilante
-  const START_TIMEOUT_MS = 4000; // sin «start» tras haber concedido permiso
+  const START_TIMEOUT_MS = 6000; // sin «start» tras haber concedido permiso
   const FIRST_START_TIMEOUT_MS = 20_000; // margen para responder al permiso
   const STALL_MS = 6000; // se detecta voz pero no llega ningún resultado
   const STALL_COOLDOWN_MS = 20_000;
-  const DOWN_NOTICE_MS = 1200; // tiempo sin sesión antes de avisar en pantalla
-  const HEALTHY_SESSION_MS = 1000;
-  const MAX_FAILURES = 8;
+  const HEALTHY_SESSION_MS = 1000; // una sesión que dura menos y no oye, falló
+  const DOWN_NOTICE_MS = 1500; // sin sesión: aviso «reconectando»
+  const DOWN_STALLED_MS = 15_000; // sin sesión: aviso «no responde»
+  const DEEP_RESTART_MS = 1000; // respiro largo tras desechar una sesión muda
+  const PACE_MAX_MS = 2000;
+  const PACE_SILENT_MAX_MS = 1300; // tope cuando se aprende sin señal de error
+  const PACE_STEP_MS = 400;
+  const PACE_LEARN_WINDOW_MS = 3000; // recuperaciones más largas son un corte
+  const BUSY_RETRY_MS = 200; // reintentos cortos mientras se afina el ritmo
+  const BACKOFF_BASE_MS = 500;
+  const BACKOFF_FACTOR = 1.6;
+  const BACKOFF_MAX_MS = 6000;
+  const BACKOFF_LONG_MS = 15_000; // cortes de más de dos minutos
+  const LONG_OUTAGE_MS = 120_000;
+  const FIRST_ATTEMPTS = 3; // intentos al encender antes de rendirse
+  const MAX_RESULTS = 150; // tope de frases acumuladas en una sesión continua
   const PHRASE_BOOST = 5; // 0–10; más alto empieza a inventar coincidencias
   const LOCAL_LANGS = ["es-ES", "es-US", "es-MX"];
+
+  // Al encender, estos errores significan que no hay nada que hacer
+  const HARD_CODES = new Set([
+    "not-allowed",
+    "service-not-allowed",
+    "audio-capture",
+    "language-not-supported",
+  ]);
+  // «Micrófono aún ocupado»: indican que se reabrió demasiado pronto
+  const BUSY_CODES = new Set(["not-allowed", "audio-capture", ""]);
 
   const now = () => performance.now();
 
@@ -171,14 +209,26 @@
     let paused = false; // pestaña oculta: no se escucha
     let session = null; // sesión de reconocimiento en curso
     let sessionCount = 0;
-    let failures = 0; // sesiones seguidas que no han llegado a escuchar
-    let lastErrorCode = "";
     let grantedOnce = false; // el permiso de micrófono ya se concedió
-    let restartTimer = 0;
+    let listened = false; // el micrófono ha llegado a escuchar en esta activación
     let watchdog = 0;
-    let downSince = 0; // desde cuándo no hay sesión escuchando
-    let downReported = false;
+    let restartTimer = 0;
+    let restartVia = 0; // respiro (ms) con el que se abrirá la próxima sesión
     let lastStallAt = -Infinity;
+
+    // Fallos seguidos y corte en curso
+    let failures = 0;
+    let busyTries = 0; // de ellos, reintentos cortos por «micrófono ocupado»
+    let lastErrorCode = "";
+    let outageSince = 0;
+    let downSince = 0; // desde cuándo no hay sesión escuchando
+    let downStage = 0; // avisos ya dados en este corte
+
+    // Respiro entre sesiones, aprendido para este dispositivo
+    let pace = profile.paceMs;
+    let paceProven = false; // ya se ha oído algo en una sesión abierta a este ritmo
+    let lastGoodEndAt = 0; // cierre de la última sesión sana
+    let lastSessionHeard = false; // la sesión anterior llegó a oír algo
 
     let lang = /^es-[a-z]{2}$/i.test(navigator.language ?? "")
       ? navigator.language
@@ -284,13 +334,22 @@
     function markDown() {
       if (!downSince) {
         downSince = now();
-        downReported = false;
+        downStage = 0;
       }
+    }
+
+    function setPace(ms, why) {
+      const next = Math.min(PACE_MAX_MS, Math.round(ms));
+      if (next <= pace) return;
+      pace = next;
+      log("ritmo", `${pace}ms`, why);
     }
 
     function spawn() {
       clearTimeout(restartTimer);
       restartTimer = 0;
+      const viaPace = restartVia;
+      restartVia = 0;
       if (!active || paused || session) return;
 
       const mode = local.ready ? "local" : "cloud";
@@ -299,6 +358,8 @@
         id: (sessionCount += 1),
         rec,
         mode,
+        viaPace, // abierta con el respiro normal (0 = primera, reintento o respiro largo)
+        afterHeard: lastSessionHeard, // la sesión anterior sí oía
         createdAt: now(),
         startedAt: 0,
         endedAt: 0,
@@ -307,8 +368,10 @@
         speechAt: 0, // voz detectada pendiente de resultado
         finalAt: 0,
         closing: 0, // abort() solicitado por el vigilante
+        deep: false, // al cerrarse, la siguiente espera el respiro largo
         ended: false,
         discarded: false,
+        heard: false, // ha oído algo (sonido, voz o texto)
         gotResult: false,
         pending: false, // hay texto provisional sin cerrar
         errorCode: "",
@@ -341,8 +404,20 @@
         grantedOnce = true;
         log("start", `#${s.id}`, s.mode, rec.lang);
         if (session !== s) return;
+        listened = true;
+
+        // Arranque logrado tras uno o más rechazos por «ocupado»: el respiro
+        // que ha hecho falta pasa a ser el ritmo de este dispositivo.
+        if (failures > 0 && BUSY_CODES.has(lastErrorCode) && lastGoodEndAt) {
+          const needed = s.createdAt - lastGoodEndAt;
+          if (needed <= PACE_LEARN_WINDOW_MS) {
+            setPace(needed, "micrófono ocupado");
+            paceProven = true;
+          }
+        }
+
         downSince = 0;
-        downReported = false;
+        downStage = 0;
         emit("onStatus", "listening", s.mode);
         if (s.mode === "local" && !local.announced) {
           local.announced = true;
@@ -355,8 +430,10 @@
         if (!s.discarded) s.lastEventAt = now();
       };
       const onSound = () => {
+        if (s.discarded) return;
         beat();
-        if (!s.discarded && session === s) emit("onActivity");
+        markHeard(s);
+        if (session === s) emit("onActivity");
       };
 
       rec.onaudiostart = beat;
@@ -383,12 +460,17 @@
       try {
         rec.start();
       } catch (error) {
-        // Arranque rechazado (p. ej. la sesión anterior aún no ha soltado el
-        // micrófono): se reintenta con espera creciente
+        // Arranque rechazado (la sesión anterior aún no ha soltado el micro)
         log("start-throw", error?.name ?? String(error));
         release(s);
-        registerFailure("unavailable");
+        fail("");
       }
+    }
+
+    /** La sesión ha oído algo: el ritmo con el que se abrió funciona. */
+    function markHeard(s) {
+      s.heard = true;
+      if (!paceProven && s.viaPace >= pace) paceProven = true;
     }
 
     /** Desengancha una sesión sin esperar a que el navegador la cierre. */
@@ -406,11 +488,15 @@
       }
     }
 
-    /** Cierra la sesión actual para abrir otra limpia. */
-    function recycle(s, reason) {
+    /**
+     * Cierra la sesión actual para abrir otra limpia. Con `deep`, la siguiente
+     * espera el respiro largo: se usa cuando la sesión se desecha por muda.
+     */
+    function recycle(s, reason, deep = false) {
       if (s.closing || s.ended) return;
       log("recycle", `#${s.id}`, reason);
       s.closing = now();
+      s.deep = deep;
       try {
         s.rec.abort();
       } catch {
@@ -418,9 +504,10 @@
       }
     }
 
-    function scheduleRestart(delayMs) {
+    function scheduleRestart(delayMs, viaPace = 0) {
       clearTimeout(restartTimer);
       restartTimer = 0;
+      restartVia = viaPace;
       if (!active || paused) return;
       if (delayMs <= 0) {
         spawn();
@@ -429,14 +516,55 @@
       }
     }
 
-    function registerFailure(code) {
+    /** Abre la siguiente sesión tras una que terminó bien. */
+    function restartAfter(s) {
+      failures = 0;
+      busyTries = 0;
+      outageSince = 0;
+      lastGoodEndAt = now();
+      lastSessionHeard = s.heard;
+      if (s.deep) {
+        scheduleRestart(Math.max(pace, DEEP_RESTART_MS));
+      } else {
+        scheduleRestart(pace, pace);
+      }
+    }
+
+    /** Una sesión no ha llegado a escuchar: se reintenta con espera creciente. */
+    function fail(code) {
       failures += 1;
-      lastErrorCode = code || lastErrorCode;
-      if (failures >= MAX_FAILURES) {
-        shutdown(lastErrorCode || "unavailable");
+      lastErrorCode = code;
+      outageSince ||= now();
+
+      if (!listened) {
+        // Fallo al encender: no tiene sentido insistir
+        const limit = HARD_CODES.has(code) ? 2 : FIRST_ATTEMPTS;
+        if (failures >= limit) {
+          shutdown(code || "unavailable");
+          return;
+        }
+      }
+      // A partir de aquí el micrófono ya funcionó: se insiste hasta que vuelva
+
+      if (code === "network") emit("onStatus", "network");
+
+      // «Ocupado» justo después de una sesión sana: se reabrió demasiado
+      // pronto. Se reintenta a pasos cortos para medir cuánto respiro hace
+      // falta de verdad (lo aprende onstart) sin pasarse.
+      const sinceGoodEnd = lastGoodEndAt ? now() - lastGoodEndAt : Infinity;
+      if (BUSY_CODES.has(code) && sinceGoodEnd < PACE_LEARN_WINDOW_MS) {
+        busyTries += 1;
+        scheduleRestart(BUSY_RETRY_MS);
         return;
       }
-      scheduleRestart(Math.min(2000, 150 * 2 ** (failures - 1)));
+
+      // Cualquier otro fallo, o un «ocupado» que dura: es un corte. La espera
+      // crece hasta un tope y se sigue insistiendo.
+      const cap =
+        now() - outageSince > LONG_OUTAGE_MS ? BACKOFF_LONG_MS : BACKOFF_MAX_MS;
+      const step = Math.max(0, failures - busyTries - 1);
+      const backoff = BACKOFF_BASE_MS * BACKOFF_FACTOR ** step;
+      scheduleRestart(Math.max(pace, Math.min(cap, backoff)));
     }
 
     /* ---------- Resultados ---------- */
@@ -495,7 +623,7 @@
       s.lastEventAt = s.lastResultAt = t;
       s.speechAt = 0;
       s.gotResult = true;
-      failures = 0;
+      markHeard(s);
       emit("onActivity");
 
       const { results } = event;
@@ -538,6 +666,17 @@
 
       s.pending = !allFinal && text.trim() !== "";
       if (!scored && s.pending && session === s) emit("onHeard", text.trim());
+
+      // Una sesión continua no debe acumular frases sin límite: se renueva
+      // justo al cerrar una frase, que es cuando menos se nota.
+      if (
+        profile.continuous &&
+        allFinal &&
+        session === s &&
+        (results.length >= MAX_RESULTS || t - s.startedAt > profile.hardAgeMs)
+      ) {
+        recycle(s, "tope");
+      }
     }
 
     /* ---------- Errores y cierre ---------- */
@@ -550,6 +689,7 @@
       switch (code) {
         case "aborted": // la hemos cerrado nosotros, o la pestaña perdió el foco
         case "no-speech": // silencio: se reabre sin más
+        case "no-match":
         case "bad-grammar":
           return;
         case "phrases-not-supported":
@@ -572,7 +712,7 @@
           break;
         default:
       }
-      s.errorCode = code;
+      s.errorCode = code || "unavailable";
     }
 
     function handleEnd(s) {
@@ -585,29 +725,8 @@
       markDown();
       if (!active) return;
 
-      const code = s.errorCode;
-
-      if (
-        code === "not-allowed" ||
-        code === "service-not-allowed" ||
-        code === "audio-capture" ||
-        code === "language-not-supported"
-      ) {
-        // Definitivo la primera vez; si el micrófono ya funcionaba puede ser
-        // algo pasajero (otra app lo tiene ocupado), así que se da otra
-        // oportunidad antes de apagar.
-        if (!grantedOnce || failures >= 1) {
-          shutdown(grantedOnce && code === "not-allowed" ? "interrupted" : code);
-        } else {
-          registerFailure(code);
-        }
-        return;
-      }
-
-      if (code) {
-        // «network» y similares: se reintenta con espera creciente
-        if (code === "network") emit("onStatus", "network");
-        registerFailure(code);
+      if (s.errorCode) {
+        fail(s.errorCode);
         return;
       }
 
@@ -618,12 +737,11 @@
         lived >= HEALTHY_SESSION_MS ||
         (s.closing && s.startedAt);
 
-      if (!healthy) {
-        registerFailure("");
-        return;
+      if (healthy) {
+        restartAfter(s);
+      } else {
+        fail(""); // murió nada más abrirse
       }
-      failures = 0;
-      scheduleRestart(profile.restartDelayMs);
     }
 
     /* ---------- Vigilante ---------- */
@@ -633,16 +751,17 @@
       const t = now();
       const s = session;
 
-      // Aviso solo si ya se estaba escuchando (la primera vez puede haber un
-      // diálogo de permiso abierto)
-      if (
-        grantedOnce &&
-        downSince &&
-        !downReported &&
-        t - downSince > DOWN_NOTICE_MS
-      ) {
-        downReported = true;
-        emit("onStatus", "reconnecting");
+      // Avisos de corte, solo si el micrófono ya había funcionado (al
+      // encender puede haber un diálogo de permiso abierto)
+      if (listened && downSince) {
+        const down = t - downSince;
+        if (downStage < 1 && down > DOWN_NOTICE_MS + pace) {
+          downStage = 1;
+          emit("onStatus", "reconnecting");
+        } else if (downStage < 2 && down > DOWN_STALLED_MS) {
+          downStage = 2;
+          emit("onStatus", "stalled");
+        }
       }
 
       if (!s) {
@@ -656,10 +775,12 @@
           log("forzado", `#${s.id}`);
           const started = s.startedAt > 0;
           release(s);
+          markDown();
           if (started) {
-            scheduleRestart(profile.restartDelayMs);
+            s.deep = true; // no se sabe cuándo suelta el micro: respiro largo
+            restartAfter(s);
           } else {
-            registerFailure("unavailable");
+            fail("");
           }
         }
         return;
@@ -668,8 +789,15 @@
       // start() llamado pero el reconocedor no arranca
       if (!s.startedAt) {
         const limit = grantedOnce ? START_TIMEOUT_MS : FIRST_START_TIMEOUT_MS;
-        if (t - s.createdAt > limit) recycle(s, "no-arranca");
+        if (t - s.createdAt > limit) recycle(s, "no-arranca", true);
         return;
+      }
+
+      // Lleva un rato escuchando: los fallos anteriores quedan atrás
+      if (failures && t - s.startedAt > HEALTHY_SESSION_MS) {
+        failures = 0;
+        busyTries = 0;
+        outageSince = 0;
       }
 
       const sinceResult = t - s.lastResultAt;
@@ -681,7 +809,8 @@
           return;
         }
       } else if (s.gotResult) {
-        // Frase a frase: terminada la frase se abre una sesión limpia
+        // Frase a frase: lo normal es que el navegador cierre la sesión al
+        // acabar la frase; si no lo hace, se cierra desde aquí.
         const limit = s.finalAt
           ? profile.afterFinalMs
           : s.points
@@ -689,6 +818,11 @@
             : profile.settleMs;
         if (sinceResult > limit) {
           recycle(s, s.finalAt ? "frase-cerrada" : "frase-en-pausa");
+          return;
+        }
+        // Charla sin pausas: la sesión no debe alargarse indefinidamente
+        if (t - s.startedAt > profile.hardAgeMs && sinceResult > 400) {
+          recycle(s, "tope");
           return;
         }
       }
@@ -700,15 +834,30 @@
         t - lastStallAt > STALL_COOLDOWN_MS
       ) {
         lastStallAt = t;
-        recycle(s, "sin-resultados");
+        recycle(s, "sin-resultados", true);
         return;
       }
 
       const idle = !s.pending && t - s.lastEventAt > 2500;
 
-      // Renovación preventiva, siempre en un momento de silencio
+      // Renovación preventiva en silencio: acota el tiempo que una sesión
+      // puede pasar sorda sin que nada lo delate.
       if (idle && t - s.startedAt > profile.maxAgeMs) {
-        recycle(s, "renovar");
+        if (
+          profile.learnsFromSilence &&
+          s.viaPace &&
+          s.afterHeard &&
+          !s.heard &&
+          !paceProven &&
+          pace < PACE_SILENT_MAX_MS
+        ) {
+          // La anterior oía; esta, abierta al ritmo normal, no ha oído nada en
+          // toda su vida: puede que arrancase antes de que el sistema soltara
+          // el micrófono. (Si es solo que nadie habló, el coste es pequeño y
+          // está acotado.)
+          setPace(Math.min(PACE_SILENT_MAX_MS, pace + PACE_STEP_MS), "sesión muda");
+        }
+        recycle(s, "renovar", true);
         return;
       }
 
@@ -725,7 +874,7 @@
       paused = false;
       clearInterval(watchdog);
       clearTimeout(restartTimer);
-      watchdog = restartTimer = 0;
+      watchdog = restartTimer = restartVia = 0;
       downSince = 0;
       if (session) release(session);
       setAudioSession(false);
@@ -743,12 +892,14 @@
         // En segundo plano el navegador corta el micrófono de todos modos
         paused = true;
         clearTimeout(restartTimer);
-        restartTimer = 0;
+        restartTimer = restartVia = 0;
         if (session) release(session);
         log("pausa");
       } else if (paused) {
         paused = false;
         failures = 0;
+        busyTries = 0;
+        outageSince = 0;
         downSince = 0;
         log("reanudar");
         spawn();
@@ -767,10 +918,19 @@
         if (active) return;
         active = true;
         paused = document.hidden;
+        listened = false;
         failures = 0;
+        busyTries = 0;
         lastErrorCode = "";
+        outageSince = 0;
         downSince = 0;
-        log("on", profile.name, lang, local.ready ? "local" : "cloud");
+        downStage = 0;
+        restartVia = 0;
+        pace = profile.paceMs;
+        paceProven = false;
+        lastGoodEndAt = 0;
+        lastSessionHeard = false;
+        log("on", `v${VERSION}`, profile.name, lang);
         setAudioSession(true);
         emit("onStatus", "starting");
         if (local.supported && !local.ready) {
@@ -781,7 +941,7 @@
         } else {
           spawn();
         }
-        watchdog = setInterval(tick, TICK_MS);
+        if (active) watchdog = setInterval(tick, TICK_MS);
       },
       stop() {
         if (!active) return;
@@ -793,6 +953,7 @@
 
   globalThis.PingPongVoice = {
     create: createVoiceScorer,
+    version: VERSION,
     profile: profile.name,
     findZones,
   };

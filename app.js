@@ -21,6 +21,10 @@
 
   var nav = win.navigator;
 
+  // Versión publicada (atributo data-version de <html>): se muestra en una
+  // esquina y sirve para que el navegador no reutilice un voice.js antiguo.
+  var APP_VERSION = doc.documentElement.getAttribute("data-version") || "";
+
   function byId(id) {
     return doc.getElementById(id);
   }
@@ -503,7 +507,6 @@
     "audio-capture": "No se detectó ningún micrófono",
     "language-not-supported": "Reconocimiento en español no disponible",
     "network": "Sin conexión con el servicio de voz",
-    "interrupted": "Micrófono en pausa · pulsa Modo Audio para reanudar",
     "unavailable": "No se pudo iniciar el reconocimiento de voz"
   };
 
@@ -548,13 +551,19 @@
       showStatus("Oyendo: «" + snippet + "»", "default", 1200);
     },
     onStatus: function (code) {
-      if (!state.audioActive || isStatusLocked()) return;
+      if (!state.audioActive) return;
+      // En una partida por voz nadie toca la pantalla: cada vez que el
+      // micrófono vuelve a escuchar se reafirma que la pantalla siga encendida.
+      if (code === "listening") requestWakeLock();
+      if (isStatusLocked()) return;
       if (code === "starting") {
         showStatus("Activando micrófono…");
       } else if (code === "listening") {
         showStatus(getIdleAudioPrompt());
       } else if (code === "reconnecting") {
         showStatus("Reconectando micrófono…");
+      } else if (code === "stalled") {
+        showStatus("El micrófono no responde · sigo intentándolo", "error");
       } else if (code === "network") {
         showStatus("Sin conexión con el servicio de voz · reintentando", "error");
       } else if (code === "downloading") {
@@ -582,7 +591,8 @@
     }
     voiceLoading = true;
     script = doc.createElement("script");
-    script.src = "./voice.js";
+    script.src =
+      "./voice.js" + (APP_VERSION ? "?v=" + encodeURIComponent(APP_VERSION) : "");
     script.async = true;
     script.onload = function () {
       voiceLoading = false;
@@ -758,6 +768,9 @@
   );
 
   // Inicio
+  if (APP_VERSION && byId("build-tag")) {
+    byId("build-tag").textContent = "v" + APP_VERSION;
+  }
   loadScore();
   renderScores();
   loadVoiceEngine();
